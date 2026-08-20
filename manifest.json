@@ -1,0 +1,13 @@
+{
+  "name": "Strataforge",
+  "short_name": "Strataforge",
+  "description": "Shape layered worlds, awaken machines, and uncover buried systems.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#07090a",
+  "theme_color": "#0c1214",
+  "icons": [
+    { "src": "icons/icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any maskable" }
+  ]
+}
