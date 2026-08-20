@@ -1,4 +1,12 @@
-/** Original Strataforge block & item registry. */
+/**
+ * Strataforge block & item registry.
+ *
+ * Block IDs 0-28 keep their original meaning (save compatibility).
+ * New blocks added by the overhaul start at 60 so old saves stay valid.
+ * `ITEMS` maps an id to a placeable/inventory entry; block ids and item
+ * ids are separate namespaces that intentionally overlap in the middle
+ * range (30-49 are materials/tools, not blocks).
+ */
 
 export const AIR = 0;
 
@@ -32,6 +40,17 @@ export const BLOCKS = {
   26: { id: 26, name: "Clearice", solid: true, opaque: false, harvest: "pick", hardness: 0.45, drops: 26, tile: 28, transparent: true },
   27: { id: 27, name: "Wildgrass", solid: false, opaque: false, harvest: null, hardness: 0.05, drops: 27, tile: 29, transparent: true, plant: true },
   28: { id: 28, name: "Bloomstalk", solid: false, opaque: false, harvest: null, hardness: 0.05, drops: 28, tile: 30, transparent: true, plant: true },
+
+  // --- Overhaul additions (id >= 60) ---
+  60: { id: 60, name: "Gravelrind", solid: true, opaque: true, harvest: "shovel", hardness: 0.55, drops: 60, tile: 31 },
+  61: { id: 61, name: "Sandstone", solid: true, opaque: true, harvest: "pick", hardness: 1.2, drops: 61, tile: 32 },
+  62: { id: 62, name: "Pricklepine", solid: false, opaque: false, harvest: null, hardness: 0.12, drops: 62, tile: 33, transparent: true, plant: true },
+  63: { id: 63, name: "Deadbrush", solid: false, opaque: false, harvest: null, hardness: 0.05, drops: 63, tile: 34, transparent: true, plant: true },
+  64: { id: 64, name: "Tallgrass", solid: false, opaque: false, harvest: null, hardness: 0.04, drops: 27, tile: 35, transparent: true, plant: true },
+  65: { id: 65, name: "Berrybush", solid: false, opaque: false, harvest: null, hardness: 0.06, drops: 65, tile: 36, transparent: true, plant: true },
+  66: { id: 66, name: "Glimmercap", solid: false, opaque: false, harvest: null, hardness: 0.05, drops: 66, tile: 37, transparent: true, plant: true, emit: 0.5 },
+  67: { id: 67, name: "Pinewood", solid: true, opaque: true, harvest: "axe", hardness: 1.0, drops: 67, tile: 38, tileSide: 39 },
+  68: { id: 68, name: "Pinefrond", solid: true, opaque: false, harvest: "axe", hardness: 0.18, drops: 68, tile: 40, transparent: true },
 };
 
 export const ITEMS = {
@@ -62,6 +81,15 @@ export const ITEMS = {
   26: { name: "Clearice", place: 26, stack: 64, kind: "block" },
   27: { name: "Wildgrass", place: 27, stack: 64, kind: "block" },
   28: { name: "Bloomstalk", place: 28, stack: 64, kind: "block" },
+  60: { name: "Gravelrind", place: 60, stack: 64, kind: "block" },
+  61: { name: "Sandstone", place: 61, stack: 64, kind: "block" },
+  62: { name: "Pricklepine", place: 62, stack: 64, kind: "block" },
+  63: { name: "Deadbrush", place: 63, stack: 64, kind: "block" },
+  65: { name: "Berrybush", place: 65, stack: 64, kind: "block", food: 1, heal: 0 },
+  66: { name: "Glimmercap", place: 66, stack: 64, kind: "block", food: 2, heal: 1 },
+  67: { name: "Pinewood", place: 67, stack: 64, kind: "block" },
+  68: { name: "Pinefrond", place: 68, stack: 64, kind: "block" },
+
   30: { name: "Splint Rod", stack: 64, kind: "mat" },
   31: { name: "Gleamfruit", stack: 16, kind: "food", food: 4, heal: 1 },
   32: { name: "Rootbread", stack: 16, kind: "food", food: 7, heal: 2 },
@@ -100,6 +128,7 @@ export function strataAt(y) {
 
 export const RECIPES = [
   { id: "plank", out: { id: 11, n: 4 }, in: [{ id: 3, n: 1 }], station: "hand" },
+  { id: "plank2", out: { id: 11, n: 4 }, in: [{ id: 67, n: 1 }], station: "hand" },
   { id: "rods", out: { id: 30, n: 4 }, in: [{ id: 11, n: 2 }], station: "hand" },
   { id: "torch", out: { id: 20, n: 4 }, in: [{ id: 30, n: 1 }, { id: 18, n: 1 }], station: "hand" },
   { id: "scaffold", out: { id: 21, n: 8 }, in: [{ id: 11, n: 3 }, { id: 30, n: 2 }], station: "hand" },
@@ -120,6 +149,7 @@ export const RECIPES = [
   { id: "bread", out: { id: 32, n: 2 }, in: [{ id: 31, n: 3 }, { id: 22, n: 1 }], station: "hand" },
   { id: "brick", out: { id: 13, n: 4 }, in: [{ id: 37, n: 4 }], station: "hand" },
   { id: "core", out: { id: 17, n: 1 }, in: [{ id: 36, n: 4 }, { id: 35, n: 2 }, { id: 33, n: 2 }], station: "hand" },
+  { id: "sandstone", out: { id: 61, n: 1 }, in: [{ id: 9, n: 4 }], station: "hand" },
 ];
 
 export const SMELTS = {
@@ -154,7 +184,6 @@ export function tileFor(id, face) {
   if (!b) return 0;
   if (face === 2 && b.tile != null && b.tileSide != null) return b.tile; // +Y/top
   if (face === 3 && b.tileBottom != null) return b.tileBottom; // -Y/bottom
-  if (b.tileSide != null && face < 2) return b.tileSide;
-  if (b.tileSide != null && face >= 4) return b.tileSide;
+  if (b.tileSide != null && (face < 2 || face >= 4)) return b.tileSide;
   return b.tile || 0;
 }

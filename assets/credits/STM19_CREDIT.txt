@@ -1,0 +1,14 @@
+Strataforge is an original voxel sandbox project.
+
+Art direction and the original "Strataforge 8X-style" badge concept were
+inspired by the STM19 resource-pack series. This clean source build uses
+only original procedural textures generated from code, original 3D models,
+original audio (WebAudio synthesis), and the bundled Three.js runtime.
+
+No STM19 resource-pack assets are copied or redistributed in this package.
+If you use any part of this codebase in your own project, please credit:
+
+    Strataforge — original procedural voxel sandbox
+    Repository: github.com/honey22062009-cmyk/Hello-one
+
+Thanks for playing!

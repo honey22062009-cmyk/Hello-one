@@ -79,6 +79,11 @@ export class Input {
       }
     });
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
+    window.addEventListener("wheel", (e) => {
+      if (!this.paused) {
+        this.hotbarTap = (this.hotbarTap + (e.deltaY > 0 ? 1 : -1) + 8) % 8;
+      }
+    }, { passive: true });
     canvas.addEventListener("mousemove", (e) => {
       if (document.pointerLockElement === canvas) {
         this.lookDX += e.movementX;

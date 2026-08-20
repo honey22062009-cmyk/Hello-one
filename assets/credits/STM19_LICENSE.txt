@@ -1,0 +1,14 @@
+LICENSE NOTICE
+
+The original STM19 resource-pack assets are all-rights-reserved and are
+NOT redistributed inside this game without permission.
+
+This repository ("Hello-one" / Strataforge) contains only original assets:
+  - procedural textures generated at runtime from JavaScript code
+  - original voxel models and animations
+  - original synthesized audio
+  - the MIT-licensed Three.js runtime (js/three.module.js)
+
+Code in this repository may be used, modified, and shared for personal and
+educational purposes. When sharing derivatives, keep this notice and credit
+the original project.

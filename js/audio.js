@@ -72,6 +72,30 @@ export class AudioBed {
   pickup() {
     this.beep(520, 0.05, "sine", 0.07);
   }
+  splash() {
+    this.beep(300, 0.12, "triangle", 0.09);
+    setTimeout(() => this.beep(180, 0.16, "sine", 0.07), 60);
+  }
+  thunder() {
+    const dur = 0.7;
+    if (!this.ctx || !this.enabled) return;
+    const o = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    const f = this.ctx.createBiquadFilter();
+    o.type = "sawtooth";
+    o.frequency.setValueAtTime(64, this.ctx.currentTime);
+    o.frequency.exponentialRampToValueAtTime(26, this.ctx.currentTime + dur);
+    f.type = "lowpass";
+    f.frequency.value = 220;
+    g.gain.setValueAtTime(0.0, this.ctx.currentTime);
+    g.gain.linearRampToValueAtTime(0.3, this.ctx.currentTime + 0.03);
+    g.gain.exponentialRampToValueAtTime(0.001, this.ctx.currentTime + dur);
+    o.connect(f);
+    f.connect(g);
+    g.connect(this.master);
+    o.start();
+    o.stop(this.ctx.currentTime + dur + 0.05);
+  }
   ui() {
     this.beep(380, 0.04, "square", 0.05);
   }

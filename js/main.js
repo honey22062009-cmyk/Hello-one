@@ -1,21 +1,22 @@
 import * as THREE from "three";
-import { buildAtlas } from "./textures.js";
+import { buildAtlas, itemSwatch, itemColor } from "./textures.js";
 import { World, CS, SEA, WORLD_H } from "./world.js";
 import { Player } from "./player.js";
 import { Input } from "./input.js";
-import { Inventory, stack } from "./inventory.js";
+import { Inventory } from "./inventory.js";
 import { EntityWorld } from "./entities.js";
 import { AudioBed } from "./audio.js";
-import { ITEMS, BLOCKS, RECIPES, STRATA, strataAt, isSolid } from "./blocks.js";
-import { itemColor } from "./textures.js";
+import { ITEMS, BLOCKS, RECIPES, STRATA, strataAt, tileFor } from "./blocks.js";
 import { saveExists, writeSave, readSave, clearSave, snapshot } from "./save.js";
-import { blendedBiome } from "./generation.js";
+import { blendedBiome, resetWorldGenCaches } from "./generation.js";
 
 const game = {
-  time: 0.32, // 0-1 day cycle
+  time: 0.32, // 0-1 day cycle (0.25 = noon, 0.75 = midnight)
   weatherT: 0,
   raining: false,
-  settings: { view: 4, sens: 1, graphics: "high", shadows: true, fpsCap: 60 },
+  thunderT: 0,
+  flash: 0,
+  settings: { view: 5, sens: 1, graphics: "high", shadows: true, fpsCap: 60 },
 };
 
 const $ = (s) => document.querySelector(s);
@@ -23,10 +24,17 @@ const toastEl = () => $("#toast");
 
 function toast(msg) {
   const el = toastEl();
+  if (!el) return;
   el.textContent = msg;
   el.classList.add("show");
   clearTimeout(toast._t);
   toast._t = setTimeout(() => el.classList.remove("show"), 2200);
+}
+
+const swatchCache = new Map();
+function swatchURL(id) {
+  if (!swatchCache.has(id)) swatchCache.set(id, itemSwatch(id, 28));
+  return swatchCache.get(id);
 }
 
 function slotHTML(s, i, sel) {
@@ -36,7 +44,7 @@ function slotHTML(s, i, sel) {
   const name = def ? def.name : "?";
   const dur = s.dur != null ? `<div class="dur"><i style="width:${(100 * s.dur) / (s.maxDur || 1)}%"></i></div>` : "";
   return `<div class="slot${on}" data-i="${i}" title="${name}">
-    <div class="sw" style="background:${itemColor(s.id)}"></div>
+    <div class="sw" style="background-image:url('${swatchURL(s.id)}')"></div>
     <span class="n">${s.n > 1 ? s.n : ""}</span>${dur}
   </div>`;
 }
@@ -50,34 +58,37 @@ class Strataforge {
       alpha: false,
     });
     const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.15 : 1.45));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? 1.2 : 1.45));
     if (coarse) game.settings.view = 4;
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x87b2c8);
-    this.scene.fog = new THREE.FogExp2(0x87b2c8, 0.018);
+    this.scene.fog = new THREE.FogExp2(0x87b2c8, 0.014);
 
-    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.08, 260);
+    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.08, 320);
     this.baseFov = 78;
-    this.hemi = new THREE.HemisphereLight(0xb7d4e8, 0x3a2a1c, 0.7);
-    this.ambient = new THREE.AmbientLight(0x9fb0c8, 0.12);
-    this.sun = new THREE.DirectionalLight(0xfff1d0, 0.95);
+
+    this.hemi = new THREE.HemisphereLight(0xb7d4e8, 0x3a2a1c, 0.55);
+    this.ambient = new THREE.AmbientLight(0x9fb0c8, 0.1);
+    this.sun = new THREE.DirectionalLight(0xfff1d0, 1.0);
     this.sun.position.set(40, 80, 20);
     this.sun.castShadow = true;
-    this.sun.shadow.bias = -0.00018;
-    this.sun.shadow.normalBias = 0.035;
+    this.sun.shadow.bias = -0.0002;
+    this.sun.shadow.normalBias = 0.04;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 220;
-    this.sun.shadow.camera.left = -70;
-    this.sun.shadow.camera.right = 70;
-    this.sun.shadow.camera.top = 70;
-    this.sun.shadow.camera.bottom = -70;
-    this.moonLight = new THREE.DirectionalLight(0x8fa8d8, 0.08);
+    this.sun.shadow.camera.far = 240;
+    this.sun.shadow.camera.left = -80;
+    this.sun.shadow.camera.right = 80;
+    this.sun.shadow.camera.top = 80;
+    this.sun.shadow.camera.bottom = -80;
+    this.moonLight = new THREE.DirectionalLight(0x8fa8d8, 0.14);
     this.moonLight.castShadow = false;
     this.scene.add(this.ambient, this.hemi, this.sun, this.sun.target, this.moonLight, this.moonLight.target);
 
@@ -98,12 +109,14 @@ class Strataforge {
     this.rain = null;
     this.started = false;
     this.viewBob = 0;
-    this.cameraMode = 0; // 0 first person, 1 over-shoulder, 2 third person
+    this.cameraMode = 0;
     this.playerModel = null;
     this.actionSwing = 0;
     this.particles = [];
     this.lastHeldId = null;
     this._shadowUpdateT = 0;
+    this._wasPointerLocked = false;
+    this.buildSkyDome();
     this.buildSkyObjects();
     this.buildHeldItem();
     this.applyGraphicsPreset(game.settings.graphics);
@@ -112,8 +125,71 @@ class Strataforge {
     document.addEventListener("visibilitychange", () => {
       if (document.hidden) this.trySave();
     });
+    document.addEventListener("pointerlockchange", () => {
+      const locked = document.pointerLockElement === $("#view");
+      if (this._wasPointerLocked && !locked && this.mode === "play" && !this.openPanel && !this.paused) {
+        this.togglePanel("pause");
+      }
+      this._wasPointerLocked = locked;
+    });
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Sky dome: vertex-colored gradient that follows the sun             */
+  /* ------------------------------------------------------------------ */
+
+  buildSkyDome() {
+    const geo = new THREE.SphereGeometry(200, 24, 16);
+    geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
+    this.skyDome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      fog: false,
+      depthWrite: false,
+    }));
+    this.skyDome.renderOrder = -100;
+    this.scene.add(this.skyDome);
+    this._skyCols = {
+      zenithDay: new THREE.Color(0x3f7fd4),
+      zenithNight: new THREE.Color(0x02060f),
+      midDay: new THREE.Color(0x8fc0ee),
+      midNight: new THREE.Color(0x0a1226),
+      horDay: new THREE.Color(0xdceefc),
+      horNight: new THREE.Color(0x101a30),
+      dawn: new THREE.Color(0xff9f62),
+      dusk: new THREE.Color(0xd06b78),
+    };
+  }
+
+  updateSkyDome(day, night, twilight) {
+    const c = this._skyCols;
+    const zenith = c.zenithDay.clone().lerp(c.zenithNight, night).lerp(c.dawn, twilight * 0.18);
+    const mid = c.midDay.clone().lerp(c.midNight, night).lerp(c.dusk, twilight * 0.3);
+    const horizon = c.horDay.clone().lerp(c.horNight, night).lerp(c.dawn, twilight * 0.55).lerp(c.dusk, twilight * 0.4);
+    if (game.raining) { zenith.multiplyScalar(0.75); mid.multiplyScalar(0.8); horizon.multiplyScalar(0.82); }
+    const pos = this.skyDome.geometry.attributes.position;
+    const col = this.skyDome.geometry.attributes.color;
+    const arr = col.array;
+    for (let i = 0; i < pos.count; i++) {
+      const y = pos.getY(i) / 200;
+      const h = Math.max(0, Math.min(1, (y + 1) * 0.5));
+      const t = Math.pow(h, 0.55);
+      const r = horizon.r + (zenith.r - horizon.r) * t;
+      const g = horizon.g + (zenith.g - horizon.g) * t;
+      const b = horizon.b + (zenith.b - horizon.b) * t;
+      arr[i * 3] = r;
+      arr[i * 3 + 1] = g;
+      arr[i * 3 + 2] = b;
+    }
+    col.needsUpdate = true;
+    // mirror the horizon into fog + background for a seamless blend
+    this.scene.background.copy(horizon);
+    this.scene.fog.color.copy(horizon);
+  }
+
+  /* ------------------------------------------------------------------ */
+  /* Sky objects: sun, moon, stars, clouds, rain                        */
+  /* ------------------------------------------------------------------ */
 
   makeDiscTexture(size, inner, outer, rays = false) {
     const c = document.createElement("canvas");
@@ -146,7 +222,12 @@ class Strataforge {
   buildSkyObjects() {
     const loader = new THREE.TextureLoader();
     const loadPixel = (url, fallback) => {
-      const tex = loader.load(url, (t) => { t.colorSpace = THREE.SRGBColorSpace; t.magFilter = THREE.NearestFilter; t.minFilter = THREE.NearestFilter; t.needsUpdate = true; }, undefined, () => {});
+      const tex = loader.load(url, (t) => {
+        t.colorSpace = THREE.SRGBColorSpace;
+        t.magFilter = THREE.NearestFilter;
+        t.minFilter = THREE.NearestFilter;
+        t.needsUpdate = true;
+      }, undefined, () => {});
       tex.colorSpace = THREE.SRGBColorSpace;
       tex.magFilter = THREE.NearestFilter;
       tex.minFilter = THREE.NearestFilter;
@@ -160,8 +241,9 @@ class Strataforge {
       snow: loadPixel("./assets/environment/snow.png", null),
       endSky: loadPixel("./assets/environment/end_sky.png", null),
     };
+
     this.sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.envTextures.sun, transparent: true, depthWrite: false }));
-    this.sunSprite.scale.set(18, 18, 1);
+    this.sunSprite.scale.set(20, 20, 1);
     this.sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
       map: this.makeDiscTexture(256, "rgba(255,240,150,0.65)", "rgba(255,120,40,0)"),
       transparent: true,
@@ -169,61 +251,101 @@ class Strataforge {
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }));
-    this.sunGlow.scale.set(54, 54, 1);
+    this.sunGlow.scale.set(60, 60, 1);
     this.moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.envTextures.moon, transparent: true, depthWrite: false }));
-    this.moonSprite.scale.set(18, 9, 1);
+    this.moonSprite.scale.set(20, 10, 1);
     this.scene.add(this.sunGlow, this.sunSprite, this.moonSprite);
+
     this.nightSky = new THREE.Mesh(
-      new THREE.SphereGeometry(185, 16, 12),
+      new THREE.SphereGeometry(205, 16, 12),
       new THREE.MeshBasicMaterial({ map: this.envTextures.endSky, side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false })
     );
     this.scene.add(this.nightSky);
 
-    const starN = 420;
+    const starN = 460;
     const arr = new Float32Array(starN * 3);
     for (let i = 0; i < starN; i++) {
       const a = Math.random() * Math.PI * 2;
-      const y = 28 + Math.random() * 105;
-      const r = 105 + Math.random() * 70;
+      const y = 24 + Math.random() * 110;
+      const r = 115 + Math.random() * 70;
       arr[i * 3] = Math.cos(a) * r;
       arr[i * 3 + 1] = y;
       arr[i * 3 + 2] = Math.sin(a) * r;
     }
     const sg = new THREE.BufferGeometry();
     sg.setAttribute("position", new THREE.BufferAttribute(arr, 3));
-    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({ color: 0xffffff, size: 0.65, transparent: true, opacity: 0, depthWrite: false }));
+    this.stars = new THREE.Points(sg, new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.7,
+      transparent: true,
+      opacity: 0,
+      depthWrite: false,
+      sizeAttenuation: true,
+    }));
     this.scene.add(this.stars);
 
-    this.clouds = new THREE.Group();
-    const cm = new THREE.MeshLambertMaterial({ color: 0xffffff, map: this.envTextures?.cloud || null, transparent: true, opacity: 0.78, depthWrite: false, alphaTest: 0.04 });
-    for (let i = 0; i < 22; i++) {
-      const cloud = new THREE.Group();
-      const blocks = 3 + ((Math.random() * 4) | 0);
-      for (let b = 0; b < blocks; b++) {
-        const m = new THREE.Mesh(new THREE.BoxGeometry(7 + Math.random() * 9, 1.2, 4 + Math.random() * 7), cm);
-        m.position.set((b - blocks / 2) * 6 + Math.random() * 3, Math.random() * 0.8, Math.random() * 4);
-        cloud.add(m);
-      }
-      cloud.position.set((Math.random() - 0.5) * 185, 58 + Math.random() * 18, (Math.random() - 0.5) * 185);
-      cloud.userData.speed = 0.8 + Math.random() * 0.8;
-      this.clouds.add(cloud);
+    // flat drifting cloud deck
+    this.buildCloudDeck();
+  }
+
+  buildCloudDeck() {
+    const size = 512;
+    const c = document.createElement("canvas");
+    c.width = c.height = size;
+    const x = c.getContext("2d");
+    x.clearRect(0, 0, size, size);
+    const blobs = 90;
+    for (let i = 0; i < blobs; i++) {
+      const bx = Math.random() * size;
+      const by = Math.random() * size * 0.7;
+      const r = 22 + Math.random() * 60;
+      const g = x.createRadialGradient(bx, by, 2, bx, by, r);
+      const a = 0.10 + Math.random() * 0.14;
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(1, "rgba(255,255,255,0)");
+      x.fillStyle = g;
+      x.beginPath();
+      x.arc(bx, by, r, 0, Math.PI * 2);
+      x.fill();
     }
-    this.scene.add(this.clouds);
+    const tex = new THREE.CanvasTexture(c);
+    tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+    tex.repeat.set(3, 2.2);
+    this.cloudTex = tex;
+    this.cloudDeck = new THREE.Mesh(
+      new THREE.PlaneGeometry(620, 460),
+      new THREE.MeshBasicMaterial({
+        map: tex,
+        transparent: true,
+        opacity: 0.5,
+        depthWrite: false,
+        fog: false,
+      })
+    );
+    this.cloudDeck.position.y = 66;
+    this.cloudDeck.rotation.x = -Math.PI / 2;
+    this.cloudDeck.renderOrder = -50;
+    this.scene.add(this.cloudDeck);
+    this._cloudDrift = 0;
   }
 
   buildHeldItem() {
     this.held = new THREE.Group();
     this.held.visible = false;
     this.scene.add(this.held);
+    this.heldAtlas = null;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Graphics presets                                                   */
+  /* ------------------------------------------------------------------ */
 
   graphicsPresets() {
     return {
-      low: { shadow: false, map: 512, dist: 34, clouds: 8, stars: 120, pixel: 1.0, fog: 1.15, atmosphere: 0.65 },
-      medium: { shadow: true, map: 768, dist: 48, clouds: 14, stars: 240, pixel: 1.05, fog: 1.0, atmosphere: 0.85 },
-      high: { shadow: true, map: 1024, dist: 66, clouds: 22, stars: 420, pixel: 1.2, fog: 0.9, atmosphere: 1.0 },
-      ultra: { shadow: true, map: 1536, dist: 86, clouds: 30, stars: 620, pixel: 1.35, fog: 0.82, atmosphere: 1.2 },
+      low: { shadow: false, map: 512, dist: 42, clouds: 0.32, stars: 0.6, pixel: 1.0, fog: 1.25, atmosphere: 0.7 },
+      medium: { shadow: true, map: 768, dist: 58, clouds: 0.42, stars: 0.8, pixel: 1.1, fog: 1.1, atmosphere: 0.85 },
+      high: { shadow: true, map: 1024, dist: 76, clouds: 0.5, stars: 1.0, pixel: 1.25, fog: 1.0, atmosphere: 1.0 },
+      ultra: { shadow: true, map: 1536, dist: 96, clouds: 0.55, stars: 1.15, pixel: 1.4, fog: 0.92, atmosphere: 1.15 },
     };
   }
 
@@ -235,7 +357,7 @@ class Strataforge {
     if (this.renderer) {
       this.renderer.shadowMap.enabled = !!p.shadow;
       const coarse = window.matchMedia?.("(pointer: coarse)")?.matches;
-      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? Math.min(1.15, p.pixel) : p.pixel));
+      this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, coarse ? Math.min(1.2, p.pixel) : p.pixel));
     }
     if (this.sun?.shadow) {
       this.sun.castShadow = !!p.shadow;
@@ -245,12 +367,10 @@ class Strataforge {
       c.updateProjectionMatrix();
       this.sun.shadow.needsUpdate = true;
     }
-    if (this.clouds) this.clouds.children.forEach((c, i) => c.visible = i < p.clouds);
-    if (this.stars) {
-      this.stars.material.size = name === "low" ? 0.48 : 0.65;
-    }
     this.atmosphereScale = p.atmosphere;
     this.fogScale = p.fog;
+    if (this.cloudDeck) this.cloudDeck.material.opacity = p.clouds * 0.55;
+    if (this.stars) this.stars.material.size = 0.55 + p.stars * 0.18;
   }
 
   resize() {
@@ -261,20 +381,23 @@ class Strataforge {
     this.renderer.setSize(w, h, false);
   }
 
+  /* ------------------------------------------------------------------ */
+  /* World boot                                                         */
+  /* ------------------------------------------------------------------ */
+
   bootWorld(seed, save) {
     const atlas = buildAtlas();
     const tex = new THREE.CanvasTexture(atlas);
     tex.magFilter = THREE.NearestFilter;
     tex.minFilter = THREE.NearestFilter;
     tex.colorSpace = THREE.SRGBColorSpace;
-    tex.needsUpdate = true;
-
-    if (this.world) {
-      this.scene.remove(this.world.group);
-    }
-
     tex.generateMipmaps = false;
     tex.anisotropy = Math.min(4, this.renderer.capabilities.getMaxAnisotropy?.() || 1);
+    tex.needsUpdate = true;
+    this.heldAtlas = tex;
+
+    if (this.world) this.scene.remove(this.world.group);
+    if (this.ents) this.scene.remove(this.ents.group);
 
     this.world = new World(this.scene, tex, seed);
     this.world.viewDist = game.settings.view;
@@ -298,6 +421,7 @@ class Strataforge {
       this.player.health = p.health;
       this.player.hunger = p.hunger;
       this.player.stamina = p.stamina ?? 20;
+      this.player.air = p.air ?? 10;
       this.player.spawn.set(p.spawn.x, p.spawn.y, p.spawn.z);
       this.player.discovered = new Set(p.discovered || ["canopyverd"]);
       this.player.awakenings = p.awakenings || 0;
@@ -309,8 +433,7 @@ class Strataforge {
 
     this.buildRain();
     this.world.stream(this.player.pos.x, this.player.pos.z);
-    // generate spawn chunk fully
-    for (let i = 0; i < 24; i++) this.world.stream(this.player.pos.x, this.player.pos.z);
+    for (let i = 0; i < 30; i++) this.world.stream(this.player.pos.x, this.player.pos.z, 16);
     if (!save) {
       const x = Math.floor(this.player.pos.x);
       const z = Math.floor(this.player.pos.z);
@@ -323,6 +446,7 @@ class Strataforge {
 
   giveStart() {
     this.inv.add(41, 1);
+    this.inv.add(42, 1);
     this.inv.add(20, 8);
     this.inv.add(31, 4);
     this.inv.add(11, 16);
@@ -330,9 +454,9 @@ class Strataforge {
 
   placeSpawn() {
     let best = { x: 8, z: 8, h: SEA + 4 };
-    for (let i = 0; i < 40; i++) {
-      const x = ((hash(this.world.seed + i * 17) * 80) | 0) - 40;
-      const z = ((hash(this.world.seed + i * 31 + 3) * 80) | 0) - 40;
+    for (let i = 0; i < 60; i++) {
+      const x = ((hash(this.world.seed + i * 17) * 120) | 0) - 60;
+      const z = ((hash(this.world.seed + i * 31 + 3) * 120) | 0) - 60;
       const h = this.world.heightAt(x, z);
       if (h > SEA + 2 && h < 58) {
         best = { x, z, h };
@@ -344,29 +468,47 @@ class Strataforge {
   }
 
   buildRain() {
-    const n = 700;
+    const n = 800;
     const geo = new THREE.BufferGeometry();
     const pos = new Float32Array(n * 3);
     for (let i = 0; i < n; i++) {
-      pos[i * 3] = (Math.random() - 0.5) * 36;
-      pos[i * 3 + 1] = Math.random() * 24;
-      pos[i * 3 + 2] = (Math.random() - 0.5) * 36;
+      pos[i * 3] = (Math.random() - 0.5) * 40;
+      pos[i * 3 + 1] = Math.random() * 26;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * 40;
     }
     geo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({ color: 0x9bb8c8, size: 0.18, transparent: true, opacity: 0.62, map: this.envTextures?.rain || null, alphaTest: 0.04, depthWrite: false });
+    const mat = new THREE.PointsMaterial({
+      color: 0x9bb8c8,
+      size: 0.2,
+      transparent: true,
+      opacity: 0.7,
+      map: this.envTextures?.rain || null,
+      alphaTest: 0.04,
+      depthWrite: false,
+    });
     this.rain = new THREE.Points(geo, mat);
     this.rain.visible = false;
     this.scene.add(this.rain);
-    const snowMat = new THREE.PointsMaterial({ color: 0xffffff, size: 0.22, transparent: true, opacity: 0.75, map: this.envTextures?.snow || null, alphaTest: 0.04, depthWrite: false });
+    const snowMat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.24,
+      transparent: true,
+      opacity: 0.8,
+      map: this.envTextures?.snow || null,
+      alphaTest: 0.04,
+      depthWrite: false,
+    });
     this.snow = new THREE.Points(geo.clone(), snowMat);
     this.snow.visible = false;
     this.scene.add(this.snow);
   }
 
-  newGame() {
-    const seed = (Math.random() * 1e9) | 0;
-    game.time = 0.32;
+  newGame(seedArg) {
+    resetWorldGenCaches();
+    const seed = seedArg ? (Number(seedArg) || (hashStr(seedArg) * 1e9) | 0) : (Math.random() * 1e9) | 0;
+    game.time = 0.34;
     game.raining = false;
+    game.thunderT = 0;
     this.inv = new Inventory();
     this.bootWorld(seed, null);
     this.enterPlay();
@@ -379,6 +521,7 @@ class Strataforge {
       this.newGame();
       return;
     }
+    resetWorldGenCaches();
     this.inv = new Inventory();
     this.bootWorld(save.seed, save);
     this.enterPlay();
@@ -400,9 +543,15 @@ class Strataforge {
 
   tryFullscreen() {
     const el = document.documentElement;
-    el.requestFullscreen?.().catch(() => {});
-    screen.orientation?.lock?.("landscape").catch(() => {});
+    const p1 = el.requestFullscreen?.();
+    if (p1?.catch) p1.catch(() => {});
+    const p2 = screen.orientation?.lock?.("landscape");
+    if (p2?.catch) p2.catch(() => {});
   }
+
+  /* ------------------------------------------------------------------ */
+  /* HUD wiring                                                         */
+  /* ------------------------------------------------------------------ */
 
   bindHud() {
     if (this._bound) return;
@@ -474,6 +623,10 @@ class Strataforge {
       }
       if (e.code === "KeyC" && this.mode === "play") this.togglePanel("craft");
       if (e.code === "KeyI" && this.mode === "play") this.togglePanel("inv");
+      if (e.code === "KeyF" && this.mode === "play") {
+        this.player.fly = !this.player.fly;
+        toast(this.player.fly ? "Drifting on unseen currents." : "Feet on stone again.");
+      }
     });
   }
 
@@ -515,6 +668,11 @@ class Strataforge {
     this.paused = false;
     this.input.paused = false;
     document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("show"));
+    // re-lock the pointer on desktop so the mouse keeps controlling the camera
+    if (!("ontouchstart" in window)) {
+      const p = $("#view").requestPointerLock?.();
+      if (p?.catch) p.catch(() => {});
+    }
   }
 
   renderHotbar() {
@@ -532,7 +690,7 @@ class Strataforge {
   renderCraft(tab) {
     const groups = {
       tools: ["spick", "saxe", "sspad", "sedge", "gpick", "gaxe", "gspad", "gedge", "lpick", "ledge"],
-      build: ["plank", "rods", "torch", "scaffold", "bed", "brick", "kiln", "hopper", "relay", "core"],
+      build: ["plank", "plank2", "rods", "torch", "scaffold", "bed", "brick", "kiln", "hopper", "relay", "core", "sandstone"],
       fare: ["bread"],
     };
     const ids = groups[tab] || groups.tools;
@@ -544,6 +702,7 @@ class Strataforge {
         const need = r.in.map((n) => `${n.n} ${ITEMS[n.id].name}`).join(" · ");
         const ok = this.inv.canCraft(r);
         return `<div class="recipe">
+          <div class="sw" style="background-image:url('${swatchURL(r.out.id)}')"></div>
           <div><strong>${out.name}</strong> ×${r.out.n}<div class="hint">${need}</div></div>
           <button class="ui-btn" data-craft="${r.id}" ${ok ? "" : "disabled"}>${ok ? "Forge" : "Need"}</button>
         </div>`;
@@ -570,14 +729,14 @@ class Strataforge {
         <strong>${known ? s.name : "Unmapped layer"}</strong>
         <div>${known ? s.note : "Descend to awaken this band."}</div>
       </div>`;
-    }).join("") + `<p class="hint">Depth ${y}. Signal cores awakened: ${this.player.awakenings}. Nightwisps hunt after dusk. Hopperwells pull drops. Pulse Relays beside a Forgekiln keep the fire honest.</p>`;
+    }).join("") + `<p class="hint">Depth ${y}. Signal cores awakened: ${this.player.awakenings}. Nightwisps hunt after dusk. Hopperwells pull drops. Pulse Relays beside a Forgekiln keep the fire honest. Press F to toggle flight.</p>`;
   }
 
   renderKiln() {
     if (!this.kilnPos) return;
     const k = this.inv.getKiln(this.kilnPos.x, this.kilnPos.y, this.kilnPos.z);
     const cell = (s, role) =>
-      `<div class="slot" data-role="${role}">${s ? `<div class="sw" style="background:${itemColor(s.id)}"></div><span class="n">${s.n}</span>` : ""}</div>`;
+      `<div class="slot" data-role="${role}">${s ? `<div class="sw" style="background-image:url('${swatchURL(s.id)}')"></div><span class="n">${s.n}</span>` : ""}</div>`;
     $("#kiln-body").innerHTML = `
       <p class="hint">Feed ore or clay into the mouth, cindercoal beneath, take what the fire returns.</p>
       <div class="row">
@@ -619,6 +778,10 @@ class Strataforge {
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Sky / environment update                                           */
+  /* ------------------------------------------------------------------ */
+
   smooth01(v) {
     v = Math.max(0, Math.min(1, v));
     return v * v * (3 - 2 * v);
@@ -636,85 +799,106 @@ class Strataforge {
     const sunset = horizon * (Math.cos(ang) < 0 ? 1 : 0);
     const twilight = Math.max(sunrise, sunset);
 
-    const dayCol = new THREE.Color(0x86bff0);
-    const dawnCol = new THREE.Color(0xff9f62);
-    const duskCol = new THREE.Color(0xd06b78);
-    const nightCol = new THREE.Color(0x081226);
-    const col = nightCol.clone().lerp(dayCol, day);
-    col.lerp(dawnCol, sunrise * 0.42).lerp(duskCol, sunset * 0.48);
-    if (game.raining) col.multiplyScalar(0.72);
-    this.scene.background.copy(col);
-    this.scene.fog.color.copy(col);
+    this.updateSkyDome(day, night, twilight);
 
     const cave = this.player && this.player.pos.y < 28 ? Math.min(1, (28 - this.player.pos.y) / 18) : 0;
-    const underwater = this.player?.inWater ? 1 : 0;
-    const baseFog = (0.011 + night * 0.012 + twilight * 0.006 + cave * 0.015 + underwater * 0.035) * (this.fogScale || 1);
-    this.scene.fog.density = game.raining ? baseFog + 0.01 : baseFog;
+    const underwater = this.player?.submerged ? 1 : 0;
+    const baseFog = (0.01 + night * 0.011 + twilight * 0.006 + cave * 0.016 + underwater * 0.045) * (this.fogScale || 1);
+    this.scene.fog.density = game.raining ? baseFog + 0.009 : baseFog;
     if (underwater) this.scene.fog.color.set(0x1e617a);
 
     this.hemi.color.set(day > 0.35 ? 0xc7e2ff : 0x526b98);
     this.hemi.groundColor.set(cave ? 0x11100d : 0x3a2a1c);
-    this.hemi.intensity = 0.18 + day * 0.62 + twilight * 0.08 - cave * 0.12;
-    this.ambient.intensity = Math.max(0.055, 0.08 + day * 0.12 + twilight * 0.035 - cave * 0.045);
+    this.hemi.intensity = Math.max(0.12, 0.2 + day * 0.6 + twilight * 0.1 - cave * 0.14);
+    this.ambient.intensity = Math.max(0.05, 0.07 + day * 0.11 + twilight * 0.03 - cave * 0.05);
     this.ambient.color.set(day > 0.4 ? 0xb9c7d8 : 0x4d5b82);
 
-    const sunIntensity = Math.max(0, sunY) * (0.92 + twilight * 0.22);
-    this.sun.intensity = sunIntensity * (game.raining ? 0.62 : 1);
+    const rainDim = game.raining ? 0.66 : 1;
+    const sunIntensity = Math.max(0, sunY) * (0.95 + twilight * 0.2) * rainDim;
+    this.sun.intensity = sunIntensity;
     this.sun.color.copy(new THREE.Color(0xfff4d0).lerp(new THREE.Color(0xff9d5a), twilight * 0.65));
 
     const moonY = Math.sin(ang + Math.PI);
-    this.moonLight.intensity = Math.max(0, moonY) * 0.18 * (game.raining ? 0.55 : 1);
+    this.moonLight.intensity = Math.max(0, moonY) * 0.2 * (game.raining ? 0.6 : 1);
     this.moonLight.color.set(0x8fa8d8);
 
     const base = this.player ? this.player.pos : new THREE.Vector3();
-    const sunDir = new THREE.Vector3(Math.cos(ang) * 92, Math.max(-16, sunY * 92), 38);
+    const sunDir = new THREE.Vector3(Math.cos(ang) * 110, Math.max(-18, sunY * 110), 46);
     this.sun.position.copy(base).add(sunDir);
     this.sun.target.position.copy(base);
-    const moonDir = new THREE.Vector3(Math.cos(ang + Math.PI) * 80, Math.max(-12, moonY * 80), -34);
+    const moonDir = new THREE.Vector3(Math.cos(ang + Math.PI) * 96, Math.max(-14, moonY * 96), -40);
     this.moonLight.position.copy(base).add(moonDir);
     this.moonLight.target.position.copy(base);
 
     this._shadowUpdateT = (this._shadowUpdateT || 0) - dt;
     if (this._shadowUpdateT <= 0) {
-      this._shadowUpdateT = game.settings.graphics === "ultra" ? 0.18 : game.settings.graphics === "low" ? 0.75 : 0.35;
+      this._shadowUpdateT = game.settings.graphics === "ultra" ? 0.18 : game.settings.graphics === "low" ? 0.8 : 0.35;
       if (this.sun.shadow) {
         this.sun.shadow.needsUpdate = true;
         this.sun.shadow.camera.updateProjectionMatrix();
       }
     }
 
-    this.updateSkyObjects(t, day, dt, { sunY, moonY, twilight, sunrise, sunset });
+    this.updateSkyObjects(t, day, dt, { sunY, moonY, twilight, sunrise, sunset, night });
     if (t < 0.22 || t > 0.78) this.audio.night();
     else this.audio.day();
 
+    // weather
     game.weatherT -= dt;
     if (game.weatherT <= 0) {
-      game.raining = !game.raining && Math.random() < 0.35;
-      game.weatherT = 80 + Math.random() * 140;
-      if (game.raining) toast("The strata weeps.");
+      game.raining = !game.raining && Math.random() < 0.38;
+      game.weatherT = 70 + Math.random() * 150;
+      if (game.raining) {
+        toast("The strata weeps.");
+        game.thunderT = 6 + Math.random() * 22;
+      }
     }
+    if (game.raining && game.thunderT > 0) {
+      game.thunderT -= dt;
+      if (game.thunderT <= 0 && Math.random() < 0.9) {
+        game.thunderT = 8 + Math.random() * 26;
+        game.flash = 1;
+        this.audio.thunder();
+      }
+    }
+    game.flash = Math.max(0, game.flash - dt * 1.7);
+    if (game.flash > 0) {
+      this.hemi.intensity += game.flash * 0.9;
+      this.ambient.intensity += game.flash * 0.4;
+      this.sun.intensity += game.flash * 1.1;
+    }
+
     if (this.rain) {
       const b = blendedBiome(this.world.seed, Math.floor(this.player.pos.x), Math.floor(this.player.pos.z));
       const snowy = b.key === "snow" && game.raining;
-      this.rain.visible = game.raining && !snowy;
+      this.rain.visible = game.raining && !snowy && !this.player.submerged;
       this.rain.position.copy(this.player.pos);
       const arr = this.rain.geometry.attributes.position.array;
       for (let i = 0; i < arr.length; i += 3) {
-        arr[i + 1] -= dt * 18;
-        if (arr[i + 1] < 0) arr[i + 1] = 22;
+        arr[i + 1] -= dt * 20;
+        if (arr[i + 1] < 0) arr[i + 1] = 24;
       }
       this.rain.geometry.attributes.position.needsUpdate = true;
       if (this.snow) {
-        this.snow.visible = snowy;
+        this.snow.visible = snowy && !this.player.submerged;
         this.snow.position.copy(this.player.pos);
         const sa = this.snow.geometry.attributes.position.array;
         for (let i = 0; i < sa.length; i += 3) {
-          sa[i] += Math.sin(game.time * 40 + i) * dt * 0.18;
-          sa[i + 1] -= dt * 4.2;
-          if (sa[i + 1] < 0) sa[i + 1] = 22;
+          sa[i] += Math.sin(game.time * 40 + i) * dt * 0.2;
+          sa[i + 1] -= dt * 4.6;
+          if (sa[i + 1] < 0) sa[i + 1] = 24;
         }
         this.snow.geometry.attributes.position.needsUpdate = true;
       }
+    }
+    // underwater overlay + air bubbles
+    const under = $("#underwater");
+    if (under) under.style.opacity = this.player?.submerged ? 1 : 0;
+    const air = $("#air-icons");
+    if (air) {
+      const n = Math.max(0, Math.ceil((this.player.air / this.player.maxAir) * 10));
+      air.innerHTML = Array.from({ length: 10 }, (_, i) => `<span class="bubble ${i < n ? "on" : ""}"></span>`).join("");
+      air.style.opacity = this.player?.submerged ? 1 : 0;
     }
   }
 
@@ -725,15 +909,15 @@ class Strataforge {
     const base = this.player ? this.player.pos : new THREE.Vector3();
     const sunOpacity = Math.max(0, (sky.sunY ?? Math.sin(a)) * 1.1);
     const moonOpacity = Math.max(0, (sky.moonY ?? Math.sin(ma)) * 0.95);
-    const sunPos = new THREE.Vector3(base.x + Math.cos(a) * 150, base.y + Math.sin(a) * 120, base.z + 52);
+    const sunPos = new THREE.Vector3(base.x + Math.cos(a) * 170, base.y + Math.sin(a) * 135, base.z + 58);
     this.sunSprite.position.copy(sunPos);
     if (this.sunGlow) {
       this.sunGlow.position.copy(sunPos);
-      this.sunGlow.material.opacity = sunOpacity * (0.22 + (sky.twilight || 0) * 0.5) * (this.atmosphereScale || 1);
-      const scale = 48 + (sky.twilight || 0) * 28;
+      this.sunGlow.material.opacity = sunOpacity * (0.22 + (sky.twilight || 0) * 0.55) * (this.atmosphereScale || 1);
+      const scale = 54 + (sky.twilight || 0) * 30;
       this.sunGlow.scale.set(scale, scale, 1);
     }
-    this.moonSprite.position.set(base.x + Math.cos(ma) * 150, base.y + Math.sin(ma) * 120, base.z - 52);
+    this.moonSprite.position.set(base.x + Math.cos(ma) * 170, base.y + Math.sin(ma) * 135, base.z - 58);
     this.sunSprite.material.opacity = sunOpacity;
     this.moonSprite.material.opacity = moonOpacity;
     if (this.stars) {
@@ -742,27 +926,35 @@ class Strataforge {
     }
     if (this.nightSky) {
       this.nightSky.position.copy(base);
-      this.nightSky.material.opacity = Math.max(0, 0.55 - day * 0.75);
+      this.nightSky.material.opacity = Math.max(0, 0.5 - day * 0.72);
     }
-    if (this.clouds) {
-      this.clouds.position.set(base.x, 0, base.z);
-      const cloudTint = 0.45 + day * 0.55;
-      for (const c of this.clouds.children) {
-        c.position.x += dt * c.userData.speed;
-        if (c.position.x > 105) c.position.x = -105;
-        for (const m of c.children) if (m.material?.color) m.material.color.setRGB(cloudTint, cloudTint * (0.92 + day * 0.08), cloudTint * (0.9 + day * 0.1));
-      }
+    if (this.cloudDeck && this.cloudTex) {
+      this.cloudDeck.position.set(base.x, this.cloudDeck.position.y, base.z);
+      this._cloudDrift += dt * 0.004;
+      this.cloudTex.offset.x = this._cloudDrift;
+      this.cloudTex.offset.y = this._cloudDrift * 0.4;
+      const c = this.cloudDeck.material.color;
+      c.setRGB(0.5 + day * 0.5, 0.5 + day * 0.5, 0.54 + day * 0.46);
+      if (game.raining) c.multiplyScalar(0.8);
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Particles                                                          */
+  /* ------------------------------------------------------------------ */
 
   spawnBlockParticles(hit, blockId) {
     const color = itemColor(blockId);
-    for (let i = 0; i < 14; i++) {
-      const m = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.08, 0.08), new THREE.MeshLambertMaterial({ color }));
+    for (let i = 0; i < 12; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.09, 0.09, 0.09), new THREE.MeshLambertMaterial({ color }));
       m.position.set(hit.x + 0.5 + (Math.random() - 0.5) * 0.7, hit.y + 0.5 + (Math.random() - 0.5) * 0.7, hit.z + 0.5 + (Math.random() - 0.5) * 0.7);
       this.scene.add(m);
-      this.particles.push({ mesh: m, age: 0, life: 0.45 + Math.random() * 0.35, vel: new THREE.Vector3((Math.random() - 0.5) * 2.5, 1.8 + Math.random() * 2.2, (Math.random() - 0.5) * 2.5) });
+      this.particles.push({
+        mesh: m,
+        age: 0,
+        life: 0.5 + Math.random() * 0.35,
+        vel: new THREE.Vector3((Math.random() - 0.5) * 2.6, 1.6 + Math.random() * 2.4, (Math.random() - 0.5) * 2.6),
+      });
     }
   }
 
@@ -784,11 +976,49 @@ class Strataforge {
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Held item                                                          */
+  /* ------------------------------------------------------------------ */
+
+  applyTileUVs(mesh, tileIndex) {
+    const g = mesh.geometry;
+    const uv = g.attributes.uv;
+    const a = uv.array;
+    const T = 1 / 8;
+    const ROWS = 6;
+    const u = (tileIndex % 8) * T;
+    const v = 1 - (Math.floor(tileIndex / 8) + 1) / ROWS;
+    for (let i = 0; i < a.length; i += 2) {
+      a[i] = u + a[i] * T;
+      a[i + 1] = v + a[i + 1] / ROWS;
+    }
+    uv.needsUpdate = true;
+    return mesh;
+  }
+
   rebuildHeldMesh(sel) {
     this.held.clear();
     this.lastHeldId = sel ? sel.id : null;
     if (!sel) return;
     const def = ITEMS[sel.id];
+    // small hand
+    const hand = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.14, 0.16),
+      new THREE.MeshLambertMaterial({ color: 0xc58c67 })
+    );
+    hand.position.set(0.16, -0.16, 0.05);
+    this.held.add(hand);
+
+    if (def?.place) {
+      const cube = new THREE.Mesh(
+        new THREE.BoxGeometry(0.3, 0.3, 0.3),
+        new THREE.MeshLambertMaterial({ map: this.heldAtlas || null, color: 0xffffff })
+      );
+      cube.castShadow = true;
+      this.applyTileUVs(cube, tileFor(def.place, 2));
+      this.held.add(cube);
+      return;
+    }
     const mat = new THREE.MeshLambertMaterial({ color: itemColor(sel.id) });
     if (def?.tool) {
       const handle = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.55, 0.08), new THREE.MeshLambertMaterial({ color: 0x8b5a2b }));
@@ -801,14 +1031,14 @@ class Strataforge {
       head.rotation.z = -0.55;
       this.held.add(handle, head);
     } else {
-      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.26, 0.26, 0.26), mat);
+      const cube = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.24, 0.24), mat);
       cube.castShadow = true;
       this.held.add(cube);
     }
   }
 
   updateHeldItem(dt) {
-    this.actionSwing = Math.max(0, this.actionSwing - dt * 3.6);
+    this.actionSwing = Math.max(0, this.actionSwing - dt * 3.8);
     if (!this.held || !this.player) return;
     const sel = this.inv.selected();
     if ((sel ? sel.id : null) !== this.lastHeldId) this.rebuildHeldMesh(sel);
@@ -817,10 +1047,14 @@ class Strataforge {
     const dir = this.player.lookDir(new THREE.Vector3()).normalize();
     const right = new THREE.Vector3().crossVectors(dir, new THREE.Vector3(0, 1, 0)).normalize().multiplyScalar(-1);
     const up = new THREE.Vector3(0, 1, 0);
-    const swing = Math.sin(this.actionSwing * Math.PI) * 0.34;
-    this.held.position.copy(this.camera.position).addScaledVector(dir, 0.78).addScaledVector(right, 0.34 + swing * 0.25).addScaledVector(up, -0.28 - swing * 0.16);
+    const swing = Math.sin(this.actionSwing * Math.PI) * 0.36;
+    this.held.position.copy(this.camera.position).addScaledVector(dir, 0.8).addScaledVector(right, 0.34 + swing * 0.26).addScaledVector(up, -0.3 - swing * 0.17);
     this.held.rotation.set(this.camera.rotation.x - 0.45 - swing, this.camera.rotation.y + 0.28, this.camera.rotation.z + 0.2, "YXZ");
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Interaction                                                        */
+  /* ------------------------------------------------------------------ */
 
   interact(hit) {
     if (!hit) return;
@@ -835,6 +1069,7 @@ class Strataforge {
       toast("Bedrest bound. Dawn will find you here.");
       game.time = 0.24;
       this.player.health = Math.min(this.player.maxHealth, this.player.health + 4);
+      this.player.air = this.player.maxAir;
       return true;
     }
     if (id === 17) {
@@ -851,11 +1086,7 @@ class Strataforge {
 
   tickMachines(dt) {
     this.inv.tickKilns(dt);
-    // Pulse relay next to kiln speeds it; hopper pulls nearby drops
     if (this.ents && this.ents.drops.length) {
-      for (const [k, kiln] of this.inv.kilns) {
-        // unused kiln ref ok
-      }
       const px = Math.floor(this.player.pos.x);
       const pz = Math.floor(this.player.pos.z);
       for (let dx = -6; dx <= 6; dx++) {
@@ -881,7 +1112,6 @@ class Strataforge {
         }
       }
     }
-    // powered kiln: relay adjacent
     for (const [key, kiln] of this.inv.kilns) {
       const [x, y, z] = key.split(",").map(Number);
       const powered =
@@ -899,6 +1129,10 @@ class Strataforge {
     const names = ["First person", "Over shoulder", "Third person"];
     toast("Camera: " + names[this.cameraMode]);
   }
+
+  /* ------------------------------------------------------------------ */
+  /* Player model (third person)                                        */
+  /* ------------------------------------------------------------------ */
 
   buildPlayerModel() {
     if (this.playerModel) this.scene.remove(this.playerModel);
@@ -948,6 +1182,10 @@ class Strataforge {
     }
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Camera                                                             */
+  /* ------------------------------------------------------------------ */
+
   handleLook(dt) {
     const look = this.input.consumeLook();
     const s = 0.0032 * game.settings.sens;
@@ -959,21 +1197,20 @@ class Strataforge {
   gather(hit, dt) {
     const tool = this.inv.selected();
     const id = hit.id;
-    if (!this.player.canHarvest(id, tool) && BLOCKS[id].needTool) {
-      // still mine slowly, no drop if unfinished? we already gate speed
-    }
     this.actionSwing = Math.max(this.actionSwing, 0.16);
     const speed = this.player.mineSpeed(id, tool);
-    const fatigue = this.player.inWater ? 0.65 : 1;
+    const fatigue = this.player.submerged ? 0.55 : 1;
     this.player.mineT += speed * dt * 3.2 * fatigue;
     $("#minebar").style.display = "block";
     $("#minebar > i").style.width = Math.min(100, this.player.mineT * 100) + "%";
+    if (Math.random() < dt * 8) this.spawnBlockParticles(hit, id);
     if (this.player.mineT >= 1) {
       const drop = this.player.canHarvest(id, tool) ? BLOCKS[id].drops : null;
       this.world.setBlock(hit.x, hit.y, hit.z, 0);
       this.spawnBlockParticles(hit, id);
       if (drop) {
         if (id === 4 && Math.random() < 0.18) this.ents.dropItem(31, 1, hit.x, hit.y, hit.z);
+        else if (id === 65 && Math.random() < 0.5) this.ents.dropItem(31, 1, hit.x, hit.y, hit.z);
         else this.ents.dropItem(drop, 1, hit.x, hit.y, hit.z);
       }
       if (tool && ITEMS[tool.id]?.tool) this.inv.wearSelected(1);
@@ -1014,7 +1251,7 @@ class Strataforge {
   }
 
   updateCameraFov(dt) {
-    const target = this.baseFov + (this.player.sprinting ? 7 : 0) + (this.player.inWater ? -3 : 0);
+    const target = this.baseFov + (this.player.sprinting ? 7 : 0) + (this.player.submerged ? -3 : 0);
     this.camera.fov += (target - this.camera.fov) * Math.min(1, dt * 8);
     this.camera.updateProjectionMatrix();
   }
@@ -1045,6 +1282,10 @@ class Strataforge {
     this.camera.rotation.z += Math.sin(this.viewBob) * amp * 0.35;
   }
 
+  /* ------------------------------------------------------------------ */
+  /* Main loop                                                          */
+  /* ------------------------------------------------------------------ */
+
   updatePlay(dt) {
     this.input.poll();
     this.player.sprinting = !!this.input.sprintHeld;
@@ -1055,7 +1296,9 @@ class Strataforge {
       this.renderHotbar();
     }
     this.handleLook(dt);
+    const wasSubmerged = this.player.submerged;
     this.player.update(dt, this.input);
+    if (this.player.submerged && !wasSubmerged) this.audio.splash();
     this.updateCameraFov(dt);
     this.animateCamera(dt);
 
@@ -1152,10 +1395,10 @@ class Strataforge {
     toast("You fold into the strata…");
     this.player.health = this.player.maxHealth;
     this.player.hunger = Math.max(8, this.player.hunger * 0.5);
+    this.player.air = this.player.maxAir;
     this.player.pos.copy(this.player.spawn);
     this.player.vel.set(0, 0, 0);
     this.player.fallDist = 0;
-    // drop some hotbar
     for (let i = 0; i < 4; i++) {
       const s = this.inv.slots[i];
       if (s && Math.random() < 0.4) {
@@ -1185,17 +1428,20 @@ class Strataforge {
     const clock = t < 0.22 || t > 0.78 ? "Night" : t < 0.5 ? "Day" : "Evening";
     const st = strataAt(Math.floor(this.player.pos.y));
     const cam = ["1st", "2nd", "3rd"][this.cameraMode];
-    $("#meta").textContent = `${st.name} · ${clock} · ${cam} · ${this.fps | 0} fps`;
+    const mode = this.player.fly ? "· Fly" : "";
+    $("#meta").textContent = `${st.name} · ${clock} · ${cam}${mode} · ${this.fps | 0} fps`;
   }
 
   adapt() {
     if (this.fps < 28 && this.world.viewDist > 3) {
       this.world.viewDist--;
       game.settings.view = this.world.viewDist;
-    } else if (this.fps > 50 && this.world.viewDist < game.settings.view) {
+    } else if (this.fps > 52 && this.world.viewDist < game.settings.view) {
       this.world.viewDist = game.settings.view;
     }
-    if (this.fps < 24) this.renderer.setPixelRatio(1);
+    if (this.fps < 22 && game.settings.graphics === "ultra") this.applyGraphicsPreset("high");
+    else if (this.fps < 22 && game.settings.graphics === "high") this.applyGraphicsPreset("medium");
+    else if (this.fps < 22 && game.settings.graphics === "medium") this.applyGraphicsPreset("low");
   }
 
   loop = () => {
@@ -1213,13 +1459,27 @@ class Strataforge {
     else if (this.started) {
       this.input.consumeLook();
     }
-    if (this.started) this.renderer.render(this.scene, this.camera);
+    if (this.started) {
+      this.skyDome.position.copy(this.player.pos);
+      this.renderer.render(this.scene, this.camera);
+    }
   };
 }
+
+/* ------------------------------------------------------------------ */
 
 function hash(n) {
   n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
   return ((n ^ (n >>> 13)) >>> 0) / 4294967296;
+}
+
+function hashStr(s) {
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
 }
 
 function wireTitle(app) {
@@ -1228,7 +1488,7 @@ function wireTitle(app) {
   const t = setInterval(() => {
     p = Math.min(100, p + 8);
     boot.style.width = p + "%";
-        if (p >= 100) {
+    if (p >= 100) {
       clearInterval(t);
       $("#boot").style.display = "none";
       $("#title").classList.add("show");
@@ -1237,7 +1497,9 @@ function wireTitle(app) {
   }, 60);
   $("#btn-new").onclick = () => {
     app.audio.unlock();
-    app.newGame();
+    const seedInput = $("#seed-input");
+    const seed = seedInput && seedInput.value.trim() ? seedInput.value.trim() : null;
+    app.newGame(seed);
   };
   $("#btn-continue").onclick = () => {
     app.audio.unlock();
@@ -1253,12 +1515,9 @@ function wireTitle(app) {
         fetch("./assets/credits/STM19_CREDIT.txt").then((r) => r.text()),
         fetch("./assets/credits/STM19_LICENSE.txt").then((r) => r.text()),
       ]);
-      body.textContent = credit + "
-
---- LICENSE NOTICE ---
-" + license;
+      body.textContent = credit + "\n\n--- LICENSE NOTICE ---\n" + license;
     } catch (_) {
-      body.textContent = "Credit goes to STM19. Original STM19 resource-pack assets are all-rights-reserved and are not redistributed inside this game without permission.";
+      body.textContent = "Original Strataforge art direction by STM19. This build uses original procedural textures and code — no resource-pack assets are redistributed.";
     }
   };
   const creditsClose = $("#btn-credits-close");
