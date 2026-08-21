@@ -1,9 +1,9 @@
 import * as THREE from "three";
-import { buildAtlas, itemSwatch, itemColor } from "./textures.js";
+import { buildAtlas, itemSprite, itemColor, atlasUVs } from "./textures.js";
 import { World, CS, SEA, WORLD_H } from "./world.js";
 import { Player } from "./player.js";
 import { Input } from "./input.js";
-import { Inventory } from "./inventory.js";
+import { Inventory, HOTBAR, STORAGE } from "./inventory.js";
 import { EntityWorld } from "./entities.js";
 import { AudioBed } from "./audio.js";
 import { ITEMS, BLOCKS, RECIPES, STRATA, strataAt, tileFor } from "./blocks.js";
@@ -11,7 +11,7 @@ import { saveExists, writeSave, readSave, clearSave, snapshot } from "./save.js"
 import { blendedBiome, resetWorldGenCaches } from "./generation.js";
 
 const game = {
-  time: 0.32, // 0-1 day cycle (0.25 = noon, 0.75 = midnight)
+  time: 0.34, // 0-1 day cycle (0.25 = noon, 0.75 = midnight)
   weatherT: 0,
   raining: false,
   thunderT: 0,
@@ -33,9 +33,130 @@ function toast(msg) {
 
 const swatchCache = new Map();
 function swatchURL(id) {
-  if (!swatchCache.has(id)) swatchCache.set(id, itemSwatch(id, 28));
+  if (!swatchCache.has(id)) swatchCache.set(id, itemSprite(id, 28));
   return swatchCache.get(id);
 }
+
+/* ------------------------------------------------------------------ */
+/* MC-style sprite builders (hearts, drumsticks, armor, character)     */
+/* ------------------------------------------------------------------ */
+
+function makeSprite(size, draw) {
+  const c = document.createElement("canvas");
+  c.width = c.height = size;
+  const x = c.getContext("2d");
+  draw(x, size);
+  return c.toDataURL();
+}
+
+const hudSprites = (() => {
+  const HEART_ROWS = [
+    [0, 0], [1, 0], [4, 0], [5, 0],
+    [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1],
+    [0, 2], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2],
+    [0, 3], [1, 3], [2, 3], [3, 3], [4, 3], [5, 3],
+    [1, 4], [2, 4], [3, 4], [4, 4],
+    [2, 5], [3, 5],
+    [3, 6],
+  ];
+  const heartDraw = (x, leftOn, rightOn) => {
+    x.fillStyle = "#3a1a1a";
+    for (const [dx, dy] of HEART_ROWS) x.fillRect(3 + dx, 1 + dy, 1, 1);
+    x.fillStyle = "#e04040";
+    for (const [dx, dy] of HEART_ROWS) {
+      if ((dx < 3 && leftOn) || (dx >= 3 && rightOn)) x.fillRect(3 + dx, 1 + dy, 1, 1);
+    }
+    x.fillStyle = "#ff8080";
+    for (const [dx, dy] of [[4, 1], [5, 1], [3, 2], [4, 2]]) {
+      if ((dx < 3 && leftOn) || (dx >= 3 && rightOn)) x.fillRect(3 + dx, 1 + dy, 1, 1);
+    }
+  };
+  const DRUM_MEAT = [
+    [0, 1], [1, 0], [2, 0], [3, 0], [4, 0], [5, 1],
+    [0, 2], [1, 2], [2, 2], [3, 2], [4, 2], [5, 2],
+    [0, 3], [1, 3], [2, 3], [3, 3], [4, 3], [5, 3],
+    [1, 4], [2, 4], [3, 4], [4, 4],
+    [2, 5], [3, 5],
+    [2, 6], [3, 6],
+    [2, 7], [3, 7],
+  ];
+  const DRUM_HL = [[0, 1], [5, 1], [1, 2], [4, 2]];
+  const DRUM_BONE = [[2, 8], [3, 8], [2, 9], [3, 9], [1, 10], [4, 10]];
+  const drumDraw = (x, on, half) => {
+    x.fillStyle = "#3a2a1c";
+    for (const [dx, dy] of DRUM_MEAT) x.fillRect(4 + dx, 3 + dy, 1, 1);
+    x.fillStyle = "#c89050";
+    for (const [dx, dy] of DRUM_MEAT) {
+      if (half ? dx < 3 : on) x.fillRect(4 + dx, 3 + dy, 1, 1);
+    }
+    x.fillStyle = "#4a3a28";
+    for (const [dx, dy] of DRUM_HL) x.fillRect(4 + dx, 3 + dy, 1, 1);
+    x.fillStyle = "#e8c890";
+    for (const [dx, dy] of DRUM_HL) {
+      if (half ? dx < 3 : on) x.fillRect(4 + dx, 3 + dy, 1, 1);
+    }
+    x.fillStyle = on ? "#f0f0f0" : "#4a4a4a";
+    for (const [dx, dy] of DRUM_BONE) x.fillRect(4 + dx, 3 + dy, 1, 1);
+  };
+  const chest = (x, on) => {
+    const shape = [
+      [1, 0], [2, 0], [3, 0], [4, 0], [5, 0], [6, 0],
+      [0, 1], [1, 1], [2, 1], [3, 1], [4, 1], [5, 1], [6, 1], [7, 1],
+      [0, 2], [1, 2], [4, 2], [5, 2], [6, 2], [7, 2],
+      [0, 3], [1, 3], [6, 3], [7, 3],
+      [0, 4], [1, 4], [6, 4], [7, 4],
+      [0, 5], [1, 5], [6, 5], [7, 5],
+      [0, 6], [1, 6], [2, 6], [3, 6], [4, 6], [5, 6], [6, 6], [7, 6],
+      [1, 7], [2, 7], [3, 7], [4, 7], [5, 7], [6, 7],
+    ];
+    x.fillStyle = on ? "#b8c8d8" : "#3a4248";
+    for (const [dx, dy] of shape) x.fillRect(4 + dx, 2 + dy, 1, 1);
+    x.fillStyle = on ? "#e8f0f8" : "#4a5258";
+    for (const [dx, dy] of [[2, 0], [3, 0], [4, 0], [5, 0], [0, 1], [7, 1]]) x.fillRect(4 + dx, 2 + dy, 1, 1);
+  };
+  const mk = (fn) => makeSprite(18, fn);
+  return {
+    heartFull: mk((x) => heartDraw(x, true, true)),
+    heartHalf: mk((x) => heartDraw(x, true, false)),
+    heartEmpty: mk((x) => heartDraw(x, false, false)),
+    drumFull: mk((x) => drumDraw(x, true, false)),
+    drumHalf: mk((x) => drumDraw(x, false, true)),
+    drumEmpty: mk((x) => drumDraw(x, false, false)),
+    chestOn: mk((x) => chest(x, true)),
+    chestOff: mk((x) => chest(x, false)),
+  };
+})();
+
+function makeCharacter() {
+  const c = document.createElement("canvas");
+  c.width = 32;
+  c.height = 56;
+  const x = c.getContext("2d");
+  x.imageSmoothingEnabled = false;
+  const s = 2;
+  const r = (a, b, w, h, col) => { x.fillStyle = col; x.fillRect(a * s, b * s, w * s, h * s); };
+  // head 8x8 at (12,0)
+  r(12, 0, 8, 8, "#c8906a");
+  r(12, 0, 8, 2, "#3a2a1a");          // hair
+  r(13, 4, 2, 2, "#26221c");          // eyes
+  r(17, 4, 2, 2, "#26221c");
+  r(14, 7, 4, 1, "#b0784c");          // mouth
+  // body 8x12 at (12,8)
+  r(12, 8, 8, 12, "#3f6fbf");
+  // arms 4x12 at (8,8) and (20,8)
+  r(8, 8, 4, 10, "#3f6fbf");
+  r(20, 8, 4, 10, "#3f6fbf");
+  r(8, 18, 4, 2, "#c8906a");          // hands
+  r(20, 18, 4, 2, "#c8906a");
+  // legs 4x12 at (12,20) and (16,20)
+  r(12, 20, 4, 10, "#4a4a9a");
+  r(16, 20, 4, 10, "#4a4a9a");
+  r(12, 30, 4, 2, "#5a3a22");         // shoes
+  r(16, 30, 4, 2, "#5a3a22");
+  return c.toDataURL();
+}
+
+/* ------------------------------------------------------------------ */
 
 function slotHTML(s, i, sel) {
   const on = sel ? " sel" : "";
@@ -62,33 +183,33 @@ class Strataforge {
     if (coarse) game.settings.view = 4;
     this.renderer.setSize(window.innerWidth, window.innerHeight, false);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMapping = THREE.NoToneMapping; // flat MC-style colors
+    this.renderer.toneMappingExposure = 1.0;
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x87b2c8);
-    this.scene.fog = new THREE.FogExp2(0x87b2c8, 0.014);
+    this.scene.background = new THREE.Color(0x78a7ff);
+    this.scene.fog = new THREE.FogExp2(0x78a7ff, 0.0085);
 
-    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.08, 320);
+    this.camera = new THREE.PerspectiveCamera(78, window.innerWidth / window.innerHeight, 0.08, 340);
     this.baseFov = 78;
 
-    this.hemi = new THREE.HemisphereLight(0xb7d4e8, 0x3a2a1c, 0.55);
-    this.ambient = new THREE.AmbientLight(0x9fb0c8, 0.1);
-    this.sun = new THREE.DirectionalLight(0xfff1d0, 1.0);
+    this.hemi = new THREE.HemisphereLight(0xcfe8ff, 0x6a6a5a, 0.5);
+    this.ambient = new THREE.AmbientLight(0xffffff, 0.1);
+    this.sun = new THREE.DirectionalLight(0xfff6d8, 1.0);
     this.sun.position.set(40, 80, 20);
     this.sun.castShadow = true;
     this.sun.shadow.bias = -0.0002;
     this.sun.shadow.normalBias = 0.04;
     this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.near = 1;
-    this.sun.shadow.camera.far = 240;
-    this.sun.shadow.camera.left = -80;
-    this.sun.shadow.camera.right = 80;
-    this.sun.shadow.camera.top = 80;
-    this.sun.shadow.camera.bottom = -80;
-    this.moonLight = new THREE.DirectionalLight(0x8fa8d8, 0.14);
+    this.sun.shadow.camera.far = 260;
+    this.sun.shadow.camera.left = -90;
+    this.sun.shadow.camera.right = 90;
+    this.sun.shadow.camera.top = 90;
+    this.sun.shadow.camera.bottom = -90;
+    this.moonLight = new THREE.DirectionalLight(0xa8b8e8, 0.16);
     this.moonLight.castShadow = false;
     this.scene.add(this.ambient, this.hemi, this.sun, this.sun.target, this.moonLight, this.moonLight.target);
 
@@ -116,6 +237,10 @@ class Strataforge {
     this.lastHeldId = null;
     this._shadowUpdateT = 0;
     this._wasPointerLocked = false;
+    this.invTab = "surv";
+    this.craftGrid = [null, null, null, null];
+    this.cursor = null;
+    this.charURL = makeCharacter();
     this.buildSkyDome();
     this.buildSkyObjects();
     this.buildHeldItem();
@@ -135,11 +260,11 @@ class Strataforge {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Sky dome: vertex-colored gradient that follows the sun             */
+  /* Sky dome: MC gradient                                               */
   /* ------------------------------------------------------------------ */
 
   buildSkyDome() {
-    const geo = new THREE.SphereGeometry(200, 24, 16);
+    const geo = new THREE.SphereGeometry(210, 24, 16);
     geo.setAttribute("color", new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count * 3), 3));
     this.skyDome = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
       vertexColors: true,
@@ -150,45 +275,41 @@ class Strataforge {
     this.skyDome.renderOrder = -100;
     this.scene.add(this.skyDome);
     this._skyCols = {
-      zenithDay: new THREE.Color(0x3f7fd4),
-      zenithNight: new THREE.Color(0x02060f),
-      midDay: new THREE.Color(0x8fc0ee),
-      midNight: new THREE.Color(0x0a1226),
-      horDay: new THREE.Color(0xdceefc),
-      horNight: new THREE.Color(0x101a30),
-      dawn: new THREE.Color(0xff9f62),
-      dusk: new THREE.Color(0xd06b78),
+      zenithDay: new THREE.Color(0x4f8fe8),
+      zenithNight: new THREE.Color(0x020510),
+      midDay: new THREE.Color(0x78a7ff),
+      midNight: new THREE.Color(0x0a1228),
+      horDay: new THREE.Color(0xcfe8ff),
+      horNight: new THREE.Color(0x141f38),
+      dawn: new THREE.Color(0xffb27a),
+      dusk: new THREE.Color(0xff8a6a),
     };
   }
 
   updateSkyDome(day, night, twilight) {
     const c = this._skyCols;
-    const zenith = c.zenithDay.clone().lerp(c.zenithNight, night).lerp(c.dawn, twilight * 0.18);
+    const zenith = c.zenithDay.clone().lerp(c.zenithNight, night).lerp(c.dawn, twilight * 0.22);
     const mid = c.midDay.clone().lerp(c.midNight, night).lerp(c.dusk, twilight * 0.3);
-    const horizon = c.horDay.clone().lerp(c.horNight, night).lerp(c.dawn, twilight * 0.55).lerp(c.dusk, twilight * 0.4);
-    if (game.raining) { zenith.multiplyScalar(0.75); mid.multiplyScalar(0.8); horizon.multiplyScalar(0.82); }
+    const horizon = c.horDay.clone().lerp(c.horNight, night).lerp(c.dawn, twilight * 0.6).lerp(c.dusk, twilight * 0.45);
+    if (game.raining) { zenith.multiplyScalar(0.7); mid.multiplyScalar(0.78); horizon.multiplyScalar(0.8); }
     const pos = this.skyDome.geometry.attributes.position;
     const col = this.skyDome.geometry.attributes.color;
     const arr = col.array;
     for (let i = 0; i < pos.count; i++) {
-      const y = pos.getY(i) / 200;
+      const y = pos.getY(i) / 210;
       const h = Math.max(0, Math.min(1, (y + 1) * 0.5));
-      const t = Math.pow(h, 0.55);
-      const r = horizon.r + (zenith.r - horizon.r) * t;
-      const g = horizon.g + (zenith.g - horizon.g) * t;
-      const b = horizon.b + (zenith.b - horizon.b) * t;
-      arr[i * 3] = r;
-      arr[i * 3 + 1] = g;
-      arr[i * 3 + 2] = b;
+      const t = Math.pow(h, 0.6);
+      arr[i * 3] = horizon.r + (zenith.r - horizon.r) * t;
+      arr[i * 3 + 1] = horizon.g + (zenith.g - horizon.g) * t;
+      arr[i * 3 + 2] = horizon.b + (zenith.b - horizon.b) * t;
     }
     col.needsUpdate = true;
-    // mirror the horizon into fog + background for a seamless blend
     this.scene.background.copy(horizon);
     this.scene.fog.color.copy(horizon);
   }
 
   /* ------------------------------------------------------------------ */
-  /* Sky objects: sun, moon, stars, clouds, rain                        */
+  /* Sky objects                                                        */
   /* ------------------------------------------------------------------ */
 
   makeDiscTexture(size, inner, outer, rays = false) {
@@ -197,20 +318,20 @@ class Strataforge {
     const x = c.getContext("2d");
     const g = x.createRadialGradient(size / 2, size / 2, 2, size / 2, size / 2, size / 2);
     g.addColorStop(0, inner);
-    g.addColorStop(0.72, inner);
+    g.addColorStop(0.8, inner);
     g.addColorStop(1, outer);
     x.fillStyle = g;
     x.beginPath();
-    x.arc(size / 2, size / 2, size * 0.42, 0, Math.PI * 2);
+    x.arc(size / 2, size / 2, size * 0.45, 0, Math.PI * 2);
     x.fill();
     if (rays) {
-      x.globalAlpha = 0.22;
+      x.globalAlpha = 0.16;
       x.fillStyle = outer;
       for (let i = 0; i < 8; i++) {
         x.save();
         x.translate(size / 2, size / 2);
         x.rotate((Math.PI * 2 * i) / 8);
-        x.fillRect(-3, -size * 0.52, 6, size * 0.23);
+        x.fillRect(-2.5, -size * 0.52, 5, size * 0.2);
         x.restore();
       }
     }
@@ -234,8 +355,8 @@ class Strataforge {
       return tex || fallback;
     };
     this.envTextures = {
-      sun: loadPixel("./assets/environment/sun.png", this.makeDiscTexture(128, "#fff7b5", "#ffb24a", true)),
-      moon: loadPixel("./assets/environment/moon_phases.png", this.makeDiscTexture(128, "#dfe9ff", "#8aa0d2", false)),
+      sun: loadPixel("./assets/environment/sun.png", this.makeDiscTexture(128, "#fffbe0", "#fff2a0", true)),
+      moon: loadPixel("./assets/environment/moon_phases.png", this.makeDiscTexture(128, "#f0f4ff", "#a8b4d8", false)),
       cloud: loadPixel("./assets/environment/clouds.png", null),
       rain: loadPixel("./assets/environment/rain.png", null),
       snow: loadPixel("./assets/environment/snow.png", null),
@@ -243,21 +364,21 @@ class Strataforge {
     };
 
     this.sunSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.envTextures.sun, transparent: true, depthWrite: false }));
-    this.sunSprite.scale.set(20, 20, 1);
+    this.sunSprite.scale.set(26, 26, 1);
     this.sunGlow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: this.makeDiscTexture(256, "rgba(255,240,150,0.65)", "rgba(255,120,40,0)"),
+      map: this.makeDiscTexture(256, "rgba(255,244,180,0.5)", "rgba(255,220,120,0)"),
       transparent: true,
-      opacity: 0.45,
+      opacity: 0.3,
       depthWrite: false,
       blending: THREE.AdditiveBlending,
     }));
-    this.sunGlow.scale.set(60, 60, 1);
+    this.sunGlow.scale.set(64, 64, 1);
     this.moonSprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: this.envTextures.moon, transparent: true, depthWrite: false }));
-    this.moonSprite.scale.set(20, 10, 1);
+    this.moonSprite.scale.set(22, 11, 1);
     this.scene.add(this.sunGlow, this.sunSprite, this.moonSprite);
 
     this.nightSky = new THREE.Mesh(
-      new THREE.SphereGeometry(205, 16, 12),
+      new THREE.SphereGeometry(215, 16, 12),
       new THREE.MeshBasicMaterial({ map: this.envTextures.endSky, side: THREE.BackSide, transparent: true, opacity: 0, depthWrite: false })
     );
     this.scene.add(this.nightSky);
@@ -266,8 +387,8 @@ class Strataforge {
     const arr = new Float32Array(starN * 3);
     for (let i = 0; i < starN; i++) {
       const a = Math.random() * Math.PI * 2;
-      const y = 24 + Math.random() * 110;
-      const r = 115 + Math.random() * 70;
+      const y = 24 + Math.random() * 115;
+      const r = 120 + Math.random() * 75;
       arr[i * 3] = Math.cos(a) * r;
       arr[i * 3 + 1] = y;
       arr[i * 3 + 2] = Math.sin(a) * r;
@@ -284,7 +405,6 @@ class Strataforge {
     }));
     this.scene.add(this.stars);
 
-    // flat drifting cloud deck
     this.buildCloudDeck();
   }
 
@@ -294,13 +414,13 @@ class Strataforge {
     c.width = c.height = size;
     const x = c.getContext("2d");
     x.clearRect(0, 0, size, size);
-    const blobs = 90;
+    const blobs = 120;
     for (let i = 0; i < blobs; i++) {
       const bx = Math.random() * size;
-      const by = Math.random() * size * 0.7;
-      const r = 22 + Math.random() * 60;
+      const by = Math.random() * size * 0.6;
+      const r = 26 + Math.random() * 56;
       const g = x.createRadialGradient(bx, by, 2, bx, by, r);
-      const a = 0.10 + Math.random() * 0.14;
+      const a = 0.16 + Math.random() * 0.2;
       g.addColorStop(0, `rgba(255,255,255,${a})`);
       g.addColorStop(1, "rgba(255,255,255,0)");
       x.fillStyle = g;
@@ -313,16 +433,16 @@ class Strataforge {
     tex.repeat.set(3, 2.2);
     this.cloudTex = tex;
     this.cloudDeck = new THREE.Mesh(
-      new THREE.PlaneGeometry(620, 460),
+      new THREE.PlaneGeometry(640, 460),
       new THREE.MeshBasicMaterial({
         map: tex,
         transparent: true,
-        opacity: 0.5,
+        opacity: 0.85,
         depthWrite: false,
         fog: false,
       })
     );
-    this.cloudDeck.position.y = 66;
+    this.cloudDeck.position.y = 82;
     this.cloudDeck.rotation.x = -Math.PI / 2;
     this.cloudDeck.renderOrder = -50;
     this.scene.add(this.cloudDeck);
@@ -342,10 +462,10 @@ class Strataforge {
 
   graphicsPresets() {
     return {
-      low: { shadow: false, map: 512, dist: 42, clouds: 0.32, stars: 0.6, pixel: 1.0, fog: 1.25, atmosphere: 0.7 },
-      medium: { shadow: true, map: 768, dist: 58, clouds: 0.42, stars: 0.8, pixel: 1.1, fog: 1.1, atmosphere: 0.85 },
-      high: { shadow: true, map: 1024, dist: 76, clouds: 0.5, stars: 1.0, pixel: 1.25, fog: 1.0, atmosphere: 1.0 },
-      ultra: { shadow: true, map: 1536, dist: 96, clouds: 0.55, stars: 1.15, pixel: 1.4, fog: 0.92, atmosphere: 1.15 },
+      low: { shadow: false, map: 512, dist: 46, clouds: 0.55, pixel: 1.0, fog: 1.25 },
+      medium: { shadow: true, map: 768, dist: 62, clouds: 0.65, pixel: 1.1, fog: 1.1 },
+      high: { shadow: true, map: 1024, dist: 80, clouds: 0.78, pixel: 1.25, fog: 1.0 },
+      ultra: { shadow: true, map: 1536, dist: 100, clouds: 0.85, pixel: 1.4, fog: 0.92 },
     };
   }
 
@@ -367,10 +487,8 @@ class Strataforge {
       c.updateProjectionMatrix();
       this.sun.shadow.needsUpdate = true;
     }
-    this.atmosphereScale = p.atmosphere;
     this.fogScale = p.fog;
-    if (this.cloudDeck) this.cloudDeck.material.opacity = p.clouds * 0.55;
-    if (this.stars) this.stars.material.size = 0.55 + p.stars * 0.18;
+    if (this.cloudDeck) this.cloudDeck.material.opacity = p.clouds;
   }
 
   resize() {
@@ -406,7 +524,7 @@ class Strataforge {
     this.buildPlayerModel();
 
     if (save) {
-      game.time = save.time ?? 0.32;
+      game.time = save.time ?? 0.34;
       game.weatherT = save.weatherT ?? 0;
       game.raining = !!save.raining;
       if (save.settings) Object.assign(game.settings, save.settings);
@@ -445,20 +563,20 @@ class Strataforge {
   }
 
   giveStart() {
-    this.inv.add(41, 1);
-    this.inv.add(42, 1);
-    this.inv.add(20, 8);
-    this.inv.add(31, 4);
-    this.inv.add(11, 16);
+    this.inv.add(41, 1); // wooden axe
+    this.inv.add(42, 1); // wooden shovel
+    this.inv.add(20, 8); // torches
+    this.inv.add(31, 4); // gleamfruit
+    this.inv.add(11, 16); // planks
   }
 
   placeSpawn() {
     let best = { x: 8, z: 8, h: SEA + 4 };
     for (let i = 0; i < 60; i++) {
-      const x = ((hash(this.world.seed + i * 17) * 120) | 0) - 60;
-      const z = ((hash(this.world.seed + i * 31 + 3) * 120) | 0) - 60;
+      const x = ((hash(this.world.seed + i * 17) * 160) | 0) - 80;
+      const z = ((hash(this.world.seed + i * 31 + 3) * 160) | 0) - 80;
       const h = this.world.heightAt(x, z);
-      if (h > SEA + 2 && h < 58) {
+      if (h > SEA + 2 && h < 74) {
         best = { x, z, h };
         break;
       }
@@ -512,7 +630,7 @@ class Strataforge {
     this.inv = new Inventory();
     this.bootWorld(seed, null);
     this.enterPlay();
-    toast("A new strata wakes. Seed " + seed);
+    toast("A new world wakes. Seed " + seed);
   }
 
   continueGame() {
@@ -525,7 +643,7 @@ class Strataforge {
     this.inv = new Inventory();
     this.bootWorld(save.seed, save);
     this.enterPlay();
-    toast("Strata restored.");
+    toast("World restored.");
   }
 
   enterPlay() {
@@ -556,9 +674,10 @@ class Strataforge {
   bindHud() {
     if (this._bound) return;
     this._bound = true;
-    $("#btn-inv").onclick = () => this.togglePanel("inv");
-    $("#btn-craft").onclick = () => this.togglePanel("craft");
+    $("#btn-inv").onclick = () => { this.invTab = "surv"; this.togglePanel("inv"); };
+    $("#btn-craft").onclick = () => { this.invTab = "forge"; this.togglePanel("inv"); };
     $("#btn-pause").onclick = () => this.togglePanel("pause");
+    $("#btn-chat").onclick = () => toast("Chat isn't wired to a server — this world is yours alone.");
     $("#btn-camera").onclick = () => this.cycleCamera();
     const journalBtn = $("#btn-journal");
     if (journalBtn) journalBtn.onclick = () => this.togglePanel("journal");
@@ -568,29 +687,63 @@ class Strataforge {
       this.inv.hot = +slot.dataset.i;
       this.renderHotbar();
     });
-    $("#inv-grid").addEventListener("pointerdown", (e) => {
-      const slot = e.target.closest(".slot");
-      if (!slot) return;
-      const i = +slot.dataset.i;
-      if (this._swap == null) this._swap = i;
-      else {
-        this.inv.swap(this._swap, i);
-        this._swap = null;
+    const invPanel = $("#inv-panel");
+    invPanel.querySelectorAll(".inv-tab").forEach((t) => {
+      t.onclick = () => {
+        invPanel.querySelectorAll(".inv-tab").forEach((x) => x.classList.remove("on"));
+        t.classList.add("on");
+        this.invTab = t.dataset.tab;
         this.renderInv();
-        this.renderHotbar();
+      };
+    });
+    // cursor follows pointer
+    invPanel.addEventListener("pointermove", (e) => {
+      if (this.cursor) {
+        const c = $("#cursor-item");
+        c.style.left = e.clientX + "px";
+        c.style.top = e.clientY + "px";
       }
     });
+    invPanel.addEventListener("pointerdown", (e) => {
+      if (this.cursor) {
+        const c = $("#cursor-item");
+        c.style.left = e.clientX + "px";
+        c.style.top = e.clientY + "px";
+      }
+    });
+    $("#inv-grid").addEventListener("pointerdown", (e) => {
+      const slot = e.target.closest(".slot");
+      if (!slot || slot.dataset.i == null) return;
+      this.clickSlot(+slot.dataset.i);
+    });
+    $("#inv-hotbar").addEventListener("pointerdown", (e) => {
+      const slot = e.target.closest(".slot");
+      if (!slot || slot.dataset.i == null) return;
+      this.clickSlot(+slot.dataset.i);
+    });
+    $("#armor-col").addEventListener("pointerdown", (e) => {
+      const slot = e.target.closest(".slot");
+      if (!slot || slot.dataset.a == null) return;
+      this.clickArmor(+slot.dataset.a);
+    });
+    $("#craft-grid").addEventListener("pointerdown", (e) => {
+      const slot = e.target.closest(".slot");
+      if (!slot || slot.dataset.c == null) return;
+      this.clickCraftCell(+slot.dataset.c);
+    });
+    const result = $("#craft-result");
+    if (result) result.addEventListener("pointerdown", () => this.takeCraftResult());
     $("#btn-resume").onclick = () => this.closePanels();
     $("#btn-save").onclick = () => {
       this.trySave();
-      toast("World pressed into memory.");
+      toast("World saved.");
     };
     $("#btn-title").onclick = () => {
       this.trySave();
       location.reload();
     };
     $("#btn-wipe").onclick = () => {
-      if (confirm("Erase this strata permanently?")) {
+      if (confirm("Erase this world permanently?")) {
         clearSave();
         location.reload();
       }
@@ -621,8 +774,8 @@ class Strataforge {
         if (this.openPanel) this.closePanels();
         else this.togglePanel("pause");
       }
-      if (e.code === "KeyC" && this.mode === "play") this.togglePanel("craft");
-      if (e.code === "KeyI" && this.mode === "play") this.togglePanel("inv");
+      if (e.code === "KeyC" && this.mode === "play") { this.invTab = "forge"; this.togglePanel("inv"); }
+      if (e.code === "KeyI" && this.mode === "play") { this.invTab = "surv"; this.togglePanel("inv"); }
       if (e.code === "KeyF" && this.mode === "play") {
         this.player.fly = !this.player.fly;
         toast(this.player.fly ? "Drifting on unseen currents." : "Feet on stone again.");
@@ -641,11 +794,9 @@ class Strataforge {
     this.input.paused = true;
     this.audio.ui();
     if (name === "inv") {
-      this.renderInv();
       $("#inv-panel").classList.add("show");
-    } else if (name === "craft") {
-      this.renderCraft("tools");
-      $("#craft-panel").classList.add("show");
+      $("#inv-panel").querySelectorAll(".inv-tab").forEach((t) => t.classList.toggle("on", t.dataset.tab === this.invTab));
+      this.renderInv();
     } else if (name === "pause") {
       $("#rng-view").value = game.settings.view;
       $("#view-val").textContent = game.settings.view;
@@ -667,24 +818,186 @@ class Strataforge {
     this.openPanel = null;
     this.paused = false;
     this.input.paused = false;
+    if (this.cursor) {
+      // return cursor stack to inventory on close
+      const c = this.cursor;
+      this.cursor = null;
+      this.inv.add(c.id, c.n);
+      this.renderHotbar();
+    }
     document.querySelectorAll(".overlay").forEach((el) => el.classList.remove("show"));
-    // re-lock the pointer on desktop so the mouse keeps controlling the camera
     if (!("ontouchstart" in window)) {
       const p = $("#view").requestPointerLock?.();
       if (p?.catch) p.catch(() => {});
     }
   }
 
-  renderHotbar() {
-    const html = this.inv.slots
-      .slice(0, 8)
-      .map((s, i) => slotHTML(s, i, i === this.inv.hot))
-      .join("");
-    $("#hotbar").innerHTML = html;
+  /* ------------------------------------------------------------------ */
+  /* Inventory logic (MC-style)                                         */
+  /* ------------------------------------------------------------------ */
+
+  clickSlot(i) {
+    const slot = this.inv.slots[i];
+    if (!this.cursor) {
+      if (slot) {
+        this.cursor = this.inv.dropSlot(i);
+        this.audio.pickup();
+      }
+    } else {
+      if (!slot) {
+        this.inv.slots[i] = this.cursor;
+        this.cursor = null;
+      } else if (slot.id === this.cursor.id) {
+        const def = ITEMS[slot.id];
+        const max = def?.stack || 64;
+        const take = Math.min(this.cursor.n, max - slot.n);
+        if (take > 0) {
+          slot.n += take;
+          this.cursor.n -= take;
+          if (this.cursor.n <= 0) this.cursor = null;
+        } else if (this.cursor.n > 0) {
+          // full stack: swap
+          const t = this.inv.slots[i];
+          this.inv.slots[i] = this.cursor;
+          this.cursor = t;
+        }
+      } else {
+        const t = this.inv.slots[i];
+        this.inv.slots[i] = this.cursor;
+        this.cursor = t;
+      }
+      this.audio.pickup();
+    }
+    this.renderInv();
+    this.renderHotbar();
+  }
+
+  clickArmor(a) {
+    const slot = this.inv.armor[a];
+    if (!this.cursor) {
+      if (slot) {
+        this.cursor = slot;
+        this.inv.armor[a] = null;
+        this.audio.pickup();
+      }
+    } else {
+      const t = this.inv.armor[a];
+      this.inv.armor[a] = this.cursor;
+      this.cursor = t;
+      this.audio.pickup();
+    }
+    this.renderInv();
+  }
+
+  clickCraftCell(i) {
+    if (!this.cursor) {
+      if (this.craftGrid[i]) {
+        this.cursor = this.craftGrid[i];
+        this.craftGrid[i] = null;
+        this.audio.pickup();
+      }
+    } else {
+      if (!this.craftGrid[i]) {
+        this.craftGrid[i] = { id: this.cursor.id, n: 1 };
+        this.cursor.n--;
+        if (this.cursor.n <= 0) this.cursor = null;
+      } else if (this.craftGrid[i].id === this.cursor.id) {
+        const def = ITEMS[this.craftGrid[i].id];
+        const max = def?.stack || 64;
+        if (this.craftGrid[i].n < max && this.cursor.n > 0) {
+          this.craftGrid[i].n++;
+          this.cursor.n--;
+          if (this.cursor.n <= 0) this.cursor = null;
+        }
+      } else {
+        const t = this.craftGrid[i];
+        this.craftGrid[i] = { id: this.cursor.id, n: 1 };
+        this.cursor = { id: t.id, n: t.n };
+      }
+      this.audio.pickup();
+    }
+    this.renderInv();
+  }
+
+  craftResult() {
+    const items = this.craftGrid.filter(Boolean);
+    if (items.length === 0) return null;
+    const key = items.map((s) => s.id).sort((a, b) => a - b).join(",");
+    for (const r of RECIPES) {
+      if (r.station !== "hand") continue;
+      const total = r.in.reduce((s, n) => s + n.n, 0);
+      if (total !== items.length || total > 4) continue;
+      const need = r.in.map((n) => n.id).sort((a, b) => a - b).join(",");
+      if (need === key) return { out: r.out.id, n: r.out.n };
+    }
+    return null;
+  }
+
+  takeCraftResult() {
+    const res = this.craftResult();
+    if (!res) return;
+    if (this.cursor) return; // must empty cursor first (MC behavior)
+    this.cursor = { id: res.out, n: res.n };
+    this.craftGrid = [null, null, null, null];
+    this.audio.craft();
+    this.renderInv();
   }
 
   renderInv() {
-    $("#inv-grid").innerHTML = this.inv.slots.map((s, i) => slotHTML(s, i, i === this._swap)).join("");
+    const tabEls = $("#inv-panel").querySelectorAll(".inv-tab");
+    tabEls.forEach((t) => t.classList.toggle("on", t.dataset.tab === this.invTab));
+    const surv = $("#inv-surv");
+    const forge = $("#inv-forge");
+    if (surv) surv.style.display = this.invTab === "surv" ? "" : "none";
+    if (forge) forge.style.display = this.invTab === "forge" ? "" : "none";
+    if (this.invTab === "forge") {
+      this.renderCraft("tools");
+      return;
+    }
+    // 27 storage slots (9..35)
+    const storage = [];
+    for (let i = HOTBAR; i < HOTBAR + STORAGE; i++) storage.push(slotHTML(this.inv.slots[i], i, false));
+    $("#inv-grid").innerHTML = storage.join("");
+    // hotbar mirror (0..8)
+    const hb = [];
+    for (let i = 0; i < HOTBAR; i++) hb.push(slotHTML(this.inv.slots[i], i, i === this.inv.hot));
+    $("#inv-hotbar").innerHTML = hb.join("");
+    // armor column
+    const armorNames = ["Helmet", "Chestplate", "Leggings", "Boots"];
+    $("#armor-col").innerHTML = this.inv.armor
+      .map((s, i) => `<div class="slot" data-a="${i}" title="${armorNames[i]}">${s ? `<div class="sw" style="background-image:url('${swatchURL(s.id)}')"></div><span class="n">${s.n > 1 ? s.n : ""}</span>` : ""}</div>`)
+      .join("");
+    // character
+    const ch = $("#char-box");
+    if (ch) ch.innerHTML = `<img src="${this.charURL}" alt="you" />`;
+    // 2x2 crafting
+    $("#craft-grid").innerHTML = this.craftGrid
+      .map((s, i) => `<div class="slot" data-c="${i}">${s ? `<div class="sw" style="background-image:url('${swatchURL(s.id)}')"></div><span class="n">${s.n > 1 ? s.n : ""}</span>` : ""}</div>`)
+      .join("");
+    const res = this.craftResult();
+    const resEl = $("#craft-result");
+    if (resEl) {
+      resEl.innerHTML = res ? `<div class="sw" style="background-image:url('${swatchURL(res.out)}')"></div><span class="n">${res.n > 1 ? res.n : ""}</span>` : "";
+      resEl.classList.toggle("has", !!res);
+    }
+    // cursor
+    const cur = $("#cursor-item");
+    if (cur) {
+      if (this.cursor) {
+        cur.innerHTML = `<div class="sw" style="background-image:url('${swatchURL(this.cursor.id)}')"></div><span class="n">${this.cursor.n > 1 ? this.cursor.n : ""}</span>`;
+        cur.style.display = "block";
+      } else {
+        cur.style.display = "none";
+      }
+    }
+  }
+
+  renderHotbar() {
+    const html = this.inv.slots
+      .slice(0, HOTBAR)
+      .map((s, i) => slotHTML(s, i, i === this.inv.hot))
+      .join("");
+    $("#hotbar").innerHTML = html;
   }
 
   renderCraft(tab) {
@@ -694,7 +1007,9 @@ class Strataforge {
       fare: ["bread"],
     };
     const ids = groups[tab] || groups.tools;
-    $("#recipes").innerHTML = ids
+    const host = $("#forge-body");
+    if (!host) return;
+    host.innerHTML = ids
       .map((id) => {
         const r = RECIPES.find((x) => x.id === id);
         if (!r) return "";
@@ -708,7 +1023,7 @@ class Strataforge {
         </div>`;
       })
       .join("");
-    $("#recipes").onclick = (e) => {
+    host.onclick = (e) => {
       const b = e.target.closest("[data-craft]");
       if (!b) return;
       const r = RECIPES.find((x) => x.id === b.dataset.craft);
@@ -729,7 +1044,7 @@ class Strataforge {
         <strong>${known ? s.name : "Unmapped layer"}</strong>
         <div>${known ? s.note : "Descend to awaken this band."}</div>
       </div>`;
-    }).join("") + `<p class="hint">Depth ${y}. Signal cores awakened: ${this.player.awakenings}. Nightwisps hunt after dusk. Hopperwells pull drops. Pulse Relays beside a Forgekiln keep the fire honest. Press F to toggle flight.</p>`;
+    }).join("") + `<p class="hint">Depth ${y}. Signal cores awakened: ${this.player.awakenings}. Nightwisps hunt after dusk. Press F to toggle flight.</p>`;
   }
 
   renderKiln() {
@@ -738,7 +1053,7 @@ class Strataforge {
     const cell = (s, role) =>
       `<div class="slot" data-role="${role}">${s ? `<div class="sw" style="background-image:url('${swatchURL(s.id)}')"></div><span class="n">${s.n}</span>` : ""}</div>`;
     $("#kiln-body").innerHTML = `
-      <p class="hint">Feed ore or clay into the mouth, cindercoal beneath, take what the fire returns.</p>
+      <p class="hint">Feed ore or clay into the mouth, coal beneath, take what the fire returns.</p>
       <div class="row">
         <div>Ore ${cell(k.in, "in")}</div>
         <div>Fuel ${cell(k.fuel, "fuel")}</div>
@@ -772,7 +1087,7 @@ class Strataforge {
     if (!this.started) return;
     try {
       const n = writeSave(snapshot({ ...game, world: this.world, player: this.player, inv: this.inv, settings: game.settings }));
-      $("#save-note").textContent = "Last press: " + new Date().toLocaleTimeString() + " · " + Math.round(n / 1024) + " KB";
+      $("#save-note").textContent = "Last save: " + new Date().toLocaleTimeString() + " · " + Math.round(n / 1024) + " KB";
     } catch (e) {
       toast("Could not save: storage full or blocked.");
     }
@@ -801,32 +1116,32 @@ class Strataforge {
 
     this.updateSkyDome(day, night, twilight);
 
-    const cave = this.player && this.player.pos.y < 28 ? Math.min(1, (28 - this.player.pos.y) / 18) : 0;
+    const cave = this.player && this.player.pos.y < 34 ? Math.min(1, (34 - this.player.pos.y) / 22) : 0;
     const underwater = this.player?.submerged ? 1 : 0;
-    const baseFog = (0.01 + night * 0.011 + twilight * 0.006 + cave * 0.016 + underwater * 0.045) * (this.fogScale || 1);
-    this.scene.fog.density = game.raining ? baseFog + 0.009 : baseFog;
+    const baseFog = (0.0075 + night * 0.01 + twilight * 0.005 + cave * 0.016 + underwater * 0.04) * (this.fogScale || 1);
+    this.scene.fog.density = game.raining ? baseFog + 0.008 : baseFog;
     if (underwater) this.scene.fog.color.set(0x1e617a);
 
-    this.hemi.color.set(day > 0.35 ? 0xc7e2ff : 0x526b98);
-    this.hemi.groundColor.set(cave ? 0x11100d : 0x3a2a1c);
-    this.hemi.intensity = Math.max(0.12, 0.2 + day * 0.6 + twilight * 0.1 - cave * 0.14);
-    this.ambient.intensity = Math.max(0.05, 0.07 + day * 0.11 + twilight * 0.03 - cave * 0.05);
-    this.ambient.color.set(day > 0.4 ? 0xb9c7d8 : 0x4d5b82);
+    this.hemi.color.set(day > 0.35 ? 0xd8ecff : 0x4a5a80);
+    this.hemi.groundColor.set(cave ? 0x1a1a16 : 0x8a8a6a);
+    this.hemi.intensity = Math.max(0.14, 0.28 + day * 0.42 + twilight * 0.08 - cave * 0.16);
+    this.ambient.intensity = Math.max(0.05, 0.08 + day * 0.08 + twilight * 0.02 - cave * 0.05);
+    this.ambient.color.set(day > 0.4 ? 0xffffff : 0x8890b0);
 
-    const rainDim = game.raining ? 0.66 : 1;
-    const sunIntensity = Math.max(0, sunY) * (0.95 + twilight * 0.2) * rainDim;
+    const rainDim = game.raining ? 0.68 : 1;
+    const sunIntensity = Math.max(0, sunY) * (1.0 + twilight * 0.15) * rainDim;
     this.sun.intensity = sunIntensity;
-    this.sun.color.copy(new THREE.Color(0xfff4d0).lerp(new THREE.Color(0xff9d5a), twilight * 0.65));
+    this.sun.color.copy(new THREE.Color(0xfff6d8).lerp(new THREE.Color(0xff9d5a), twilight * 0.6));
 
     const moonY = Math.sin(ang + Math.PI);
-    this.moonLight.intensity = Math.max(0, moonY) * 0.2 * (game.raining ? 0.6 : 1);
-    this.moonLight.color.set(0x8fa8d8);
+    this.moonLight.intensity = Math.max(0, moonY) * 0.24 * (game.raining ? 0.6 : 1);
+    this.moonLight.color.set(0xa8b8e8);
 
     const base = this.player ? this.player.pos : new THREE.Vector3();
-    const sunDir = new THREE.Vector3(Math.cos(ang) * 110, Math.max(-18, sunY * 110), 46);
+    const sunDir = new THREE.Vector3(Math.cos(ang) * 130, Math.max(-20, sunY * 130), 55);
     this.sun.position.copy(base).add(sunDir);
     this.sun.target.position.copy(base);
-    const moonDir = new THREE.Vector3(Math.cos(ang + Math.PI) * 96, Math.max(-14, moonY * 96), -40);
+    const moonDir = new THREE.Vector3(Math.cos(ang + Math.PI) * 115, Math.max(-16, moonY * 115), -48);
     this.moonLight.position.copy(base).add(moonDir);
     this.moonLight.target.position.copy(base);
 
@@ -843,13 +1158,12 @@ class Strataforge {
     if (t < 0.22 || t > 0.78) this.audio.night();
     else this.audio.day();
 
-    // weather
     game.weatherT -= dt;
     if (game.weatherT <= 0) {
       game.raining = !game.raining && Math.random() < 0.38;
       game.weatherT = 70 + Math.random() * 150;
       if (game.raining) {
-        toast("The strata weeps.");
+        toast("Rain falls.");
         game.thunderT = 6 + Math.random() * 22;
       }
     }
@@ -891,7 +1205,6 @@ class Strataforge {
         this.snow.geometry.attributes.position.needsUpdate = true;
       }
     }
-    // underwater overlay + air bubbles
     const under = $("#underwater");
     if (under) under.style.opacity = this.player?.submerged ? 1 : 0;
     const air = $("#air-icons");
@@ -909,15 +1222,15 @@ class Strataforge {
     const base = this.player ? this.player.pos : new THREE.Vector3();
     const sunOpacity = Math.max(0, (sky.sunY ?? Math.sin(a)) * 1.1);
     const moonOpacity = Math.max(0, (sky.moonY ?? Math.sin(ma)) * 0.95);
-    const sunPos = new THREE.Vector3(base.x + Math.cos(a) * 170, base.y + Math.sin(a) * 135, base.z + 58);
+    const sunPos = new THREE.Vector3(base.x + Math.cos(a) * 185, base.y + Math.sin(a) * 148, base.z + 62);
     this.sunSprite.position.copy(sunPos);
     if (this.sunGlow) {
       this.sunGlow.position.copy(sunPos);
-      this.sunGlow.material.opacity = sunOpacity * (0.22 + (sky.twilight || 0) * 0.55) * (this.atmosphereScale || 1);
-      const scale = 54 + (sky.twilight || 0) * 30;
+      this.sunGlow.material.opacity = sunOpacity * 0.3;
+      const scale = 56 + (sky.twilight || 0) * 22;
       this.sunGlow.scale.set(scale, scale, 1);
     }
-    this.moonSprite.position.set(base.x + Math.cos(ma) * 170, base.y + Math.sin(ma) * 135, base.z - 58);
+    this.moonSprite.position.set(base.x + Math.cos(ma) * 185, base.y + Math.sin(ma) * 148, base.z - 62);
     this.sunSprite.material.opacity = sunOpacity;
     this.moonSprite.material.opacity = moonOpacity;
     if (this.stars) {
@@ -930,12 +1243,13 @@ class Strataforge {
     }
     if (this.cloudDeck && this.cloudTex) {
       this.cloudDeck.position.set(base.x, this.cloudDeck.position.y, base.z);
-      this._cloudDrift += dt * 0.004;
+      this._cloudDrift += dt * 0.0035;
       this.cloudTex.offset.x = this._cloudDrift;
       this.cloudTex.offset.y = this._cloudDrift * 0.4;
       const c = this.cloudDeck.material.color;
-      c.setRGB(0.5 + day * 0.5, 0.5 + day * 0.5, 0.54 + day * 0.46);
-      if (game.raining) c.multiplyScalar(0.8);
+      c.setRGB(0.6 + day * 0.4, 0.6 + day * 0.4, 0.66 + day * 0.34);
+      if (game.raining) c.multiplyScalar(0.75);
+      if (sky.twilight) c.multiplyScalar(0.94);
     }
   }
 
@@ -984,13 +1298,10 @@ class Strataforge {
     const g = mesh.geometry;
     const uv = g.attributes.uv;
     const a = uv.array;
-    const T = 1 / 8;
-    const ROWS = 6;
-    const u = (tileIndex % 8) * T;
-    const v = 1 - (Math.floor(tileIndex / 8) + 1) / ROWS;
+    const { u, v, w, h } = atlasUVs(tileIndex);
     for (let i = 0; i < a.length; i += 2) {
-      a[i] = u + a[i] * T;
-      a[i + 1] = v + a[i + 1] / ROWS;
+      a[i] = u + a[i] * w;
+      a[i + 1] = v + a[i + 1] * h;
     }
     uv.needsUpdate = true;
     return mesh;
@@ -1004,7 +1315,7 @@ class Strataforge {
     // small hand
     const hand = new THREE.Mesh(
       new THREE.BoxGeometry(0.14, 0.14, 0.16),
-      new THREE.MeshLambertMaterial({ color: 0xc58c67 })
+      new THREE.MeshLambertMaterial({ color: 0xc8906a })
     );
     hand.position.set(0.16, -0.16, 0.05);
     this.held.add(hand);
@@ -1066,7 +1377,7 @@ class Strataforge {
     }
     if (id === 19) {
       this.player.spawn.set(hit.x + 0.5, hit.y + 1.1, hit.z + 0.5);
-      toast("Bedrest bound. Dawn will find you here.");
+      toast("Bed bound. Dawn will find you here.");
       game.time = 0.24;
       this.player.health = Math.min(this.player.maxHealth, this.player.health + 4);
       this.player.air = this.player.maxAir;
@@ -1137,10 +1448,10 @@ class Strataforge {
   buildPlayerModel() {
     if (this.playerModel) this.scene.remove(this.playerModel);
     const g = new THREE.Group();
-    const skin = new THREE.MeshLambertMaterial({ color: 0xc58c67 });
-    const shirt = new THREE.MeshLambertMaterial({ color: 0x2f78c4 });
-    const pants = new THREE.MeshLambertMaterial({ color: 0x2b3b90 });
-    const dark = new THREE.MeshLambertMaterial({ color: 0x26211d });
+    const skin = new THREE.MeshLambertMaterial({ color: 0xc8906a });
+    const shirt = new THREE.MeshLambertMaterial({ color: 0x3f6fbf });
+    const pants = new THREE.MeshLambertMaterial({ color: 0x4a4a9a });
+    const dark = new THREE.MeshLambertMaterial({ color: 0x3a2a1a });
     const add = (name, geo, mat, x, y, z) => {
       const m = new THREE.Mesh(geo, mat);
       m.name = name;
@@ -1183,7 +1494,7 @@ class Strataforge {
   }
 
   /* ------------------------------------------------------------------ */
-  /* Camera                                                             */
+  /* Camera & gameplay loop                                             */
   /* ------------------------------------------------------------------ */
 
   handleLook(dt) {
@@ -1209,7 +1520,7 @@ class Strataforge {
       this.world.setBlock(hit.x, hit.y, hit.z, 0);
       this.spawnBlockParticles(hit, id);
       if (drop) {
-        if (id === 4 && Math.random() < 0.18) this.ents.dropItem(31, 1, hit.x, hit.y, hit.z);
+        if (id === 4 && Math.random() < 0.1) this.ents.dropItem(30, 1, hit.x, hit.y, hit.z); // sticks from leaves
         else if (id === 65 && Math.random() < 0.5) this.ents.dropItem(31, 1, hit.x, hit.y, hit.z);
         else this.ents.dropItem(drop, 1, hit.x, hit.y, hit.z);
       }
@@ -1281,10 +1592,6 @@ class Strataforge {
     this.camera.lookAt(target);
     this.camera.rotation.z += Math.sin(this.viewBob) * amp * 0.35;
   }
-
-  /* ------------------------------------------------------------------ */
-  /* Main loop                                                          */
-  /* ------------------------------------------------------------------ */
 
   updatePlay(dt) {
     this.input.poll();
@@ -1410,19 +1717,20 @@ class Strataforge {
   }
 
   drawHud() {
-    const iconLine = (value, max, cls) => {
+    const s = hudSprites;
+    const iconLine = (value, max, cls, full, half, empty) => {
       let out = "";
       for (let i = 0; i < max / 2; i++) {
         const v = value - i * 2;
-        const state = v >= 2 ? "full" : v > 0 ? "half" : "empty";
-        out += `<span class="ico ${cls} ${state}"></span>`;
+        const src = v >= 2 ? full : v > 0 ? half : empty;
+        out += `<span class="ico ${cls}" style="background-image:url('${src}')"></span>`;
       }
       return out;
     };
-    $("#hp-icons").innerHTML = iconLine(this.player.health, this.player.maxHealth, "heart");
+    $("#hp-icons").innerHTML = iconLine(this.player.health, this.player.maxHealth, "heart", s.heartFull, s.heartHalf, s.heartEmpty);
     const armorEl = $("#armor-icons");
-    if (armorEl) armorEl.innerHTML = iconLine(this.player.armor || 0, 20, "armorico");
-    $("#food-icons").innerHTML = iconLine(this.player.hunger, this.player.maxHunger, "meat");
+    if (armorEl) armorEl.innerHTML = this.player.armor ? iconLine(this.player.armor, 20, "armorico", s.chestOn, s.chestOn, s.chestOff) : "";
+    $("#food-icons").innerHTML = iconLine(this.player.hunger, this.player.maxHunger, "meat", s.drumFull, s.drumHalf, s.drumEmpty);
     $("#stam-i").style.width = (100 * this.player.stamina) / 20 + "%";
     const t = game.time;
     const clock = t < 0.22 || t > 0.78 ? "Night" : t < 0.5 ? "Day" : "Evening";
@@ -1517,7 +1825,7 @@ function wireTitle(app) {
       ]);
       body.textContent = credit + "\n\n--- LICENSE NOTICE ---\n" + license;
     } catch (_) {
-      body.textContent = "Original Strataforge art direction by STM19. This build uses original procedural textures and code — no resource-pack assets are redistributed.";
+      body.textContent = "Strataforge uses original procedural textures and code — no resource-pack assets are redistributed.";
     }
   };
   const creditsClose = $("#btn-credits-close");

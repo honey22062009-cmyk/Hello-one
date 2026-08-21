@@ -1,19 +1,16 @@
 /**
- * Procedural world generation.
+ * Procedural world generation — Minecraft Pocket Edition style.
  *
- * Overhaul goals:
- *  - smooth biome transitions (climate field interpolated on a coarse grid,
- *    so neighbouring columns/chunks always agree — no seams)
- *  - better terrain (domain-warped continental + ridged mountains + erosion)
- *  - varied caves (cheese + spaghetti + lava lakes)
- *  - clustered ore veins
- *  - per-biome vegetation (round trees, tall trees, pines, swamp trees,
- *    cacti, bushes, flowers, berries)
- *  - deterministic villages with roads, houses, farms, lantern posts
- *  - buried "signal ruin" chambers holding a Signal Core
+ * - smooth biome transitions via a grid-interpolated climate field
+ * - rolling hills, oceans with beaches, gravel patches, snow-capped peaks
+ * - cheese/spaghetti caves + lava lakes, clustered ore veins
+ * - MC-style trees: oak (round canopy), spruce (cone), cactus, dead bush
+ * - flowers (poppy, dandelion), tall grass, berry-less swamp shrubs
+ * - villages with dirt paths, wooden houses, glass windows, torches
+ * - buried "signal ruin" chambers holding a Signal Core
  *
- * Everything is deterministic from `seed`; LRU caches keep the cross-chunk
- * feature scans from re-evaluating noise repeatedly.
+ * Everything is deterministic from `seed`; LRU caches keep cross-chunk
+ * feature scans fast.
  */
 
 import { fbm2, fbm3, ridged2, hash3, warp2 } from "./noise.js";
@@ -42,48 +39,48 @@ export function chunkToWorld(cx, cz, lx = 0, lz = 0, cs = 16) {
 export const BIOMES = {
   plains: {
     id: 0, key: "plains", name: "Meadow Plains", surface: 2, subsurface: 1, stone: 5,
-    temp: 0.58, humidity: 0.52, vegetation: 0.42, treeDensity: 0.014, flowerDensity: 0.045,
-    terrain: { base: 33, amp: 14, mountain: 4, detail: 3 },
+    temp: 0.58, humidity: 0.52, vegetation: 0.4, treeDensity: 0.016, flowerDensity: 0.05,
+    terrain: { base: 46, amp: 11, mountain: 4, detail: 3 },
     structures: { village: 0.62 },
     mobs: { passive: ["clayback", "gleamoth"], hostile: ["nightwisp"] },
     sky: 0x88bce0,
   },
   forest: {
-    id: 1, key: "forest", name: "Canopy Forest", surface: 2, subsurface: 1, stone: 5,
-    temp: 0.55, humidity: 0.78, vegetation: 0.9, treeDensity: 0.05, flowerDensity: 0.03,
-    terrain: { base: 35, amp: 15, mountain: 5, detail: 4 },
+    id: 1, key: "forest", name: "Oak Forest", surface: 2, subsurface: 1, stone: 5,
+    temp: 0.55, humidity: 0.78, vegetation: 0.92, treeDensity: 0.055, flowerDensity: 0.03,
+    terrain: { base: 47, amp: 13, mountain: 5, detail: 4 },
     structures: { village: 0.24 },
     mobs: { passive: ["gleamoth", "clayback"], hostile: ["nightwisp"] },
     sky: 0x7eb9db,
   },
   desert: {
-    id: 2, key: "desert", name: "Sand Flats", surface: 9, subsurface: 9, stone: 5,
-    temp: 0.92, humidity: 0.14, vegetation: 0.05, treeDensity: 0.004, flowerDensity: 0.001,
-    terrain: { base: 32, amp: 11, mountain: 2, detail: 2 },
+    id: 2, key: "desert", name: "Desert", surface: 9, subsurface: 9, stone: 5,
+    temp: 0.92, humidity: 0.14, vegetation: 0.05, treeDensity: 0.006, flowerDensity: 0.001,
+    terrain: { base: 45, amp: 9, mountain: 2, detail: 3 },
     structures: { village: 0.46 },
     mobs: { passive: ["clayback"], hostile: ["hollowbit"] },
     sky: 0xa8c9e8,
   },
   mountains: {
-    id: 3, key: "mountains", name: "Ridge Peaks", surface: 5, subsurface: 5, stone: 5,
-    temp: 0.36, humidity: 0.44, vegetation: 0.1, treeDensity: 0.006, flowerDensity: 0.004,
-    terrain: { base: 34, amp: 20, mountain: 36, detail: 5 },
+    id: 3, key: "mountains", name: "Mountains", surface: 5, subsurface: 5, stone: 5,
+    temp: 0.36, humidity: 0.44, vegetation: 0.08, treeDensity: 0.004, flowerDensity: 0.004,
+    terrain: { base: 46, amp: 22, mountain: 40, detail: 5 },
     structures: { village: 0.08 },
     mobs: { passive: ["clayback"], hostile: ["hollowbit", "nightwisp"] },
     sky: 0x8db6d6,
   },
   snow: {
-    id: 4, key: "snow", name: "Frost Fields", surface: 25, subsurface: 1, stone: 5,
-    temp: 0.08, humidity: 0.56, vegetation: 0.16, treeDensity: 0.016, flowerDensity: 0.001,
-    terrain: { base: 33, amp: 16, mountain: 14, detail: 3 },
+    id: 4, key: "snow", name: "Snowy Tundra", surface: 25, subsurface: 1, stone: 5,
+    temp: 0.08, humidity: 0.56, vegetation: 0.14, treeDensity: 0.02, flowerDensity: 0.001,
+    terrain: { base: 46, amp: 15, mountain: 14, detail: 3 },
     structures: { village: 0.24 },
     mobs: { passive: ["clayback"], hostile: ["nightwisp"] },
     sky: 0x9ec7e6,
   },
   swamp: {
-    id: 5, key: "swamp", name: "Root Marsh", surface: 22, subsurface: 1, stone: 5,
-    temp: 0.66, humidity: 0.94, vegetation: 0.7, treeDensity: 0.024, flowerDensity: 0.02,
-    terrain: { base: 30, amp: 5, mountain: 1, detail: 2 },
+    id: 5, key: "swamp", name: "Swamp", surface: 2, subsurface: 1, stone: 5,
+    temp: 0.66, humidity: 0.94, vegetation: 0.66, treeDensity: 0.028, flowerDensity: 0.02,
+    terrain: { base: 43, amp: 4, mountain: 1, detail: 2 },
     structures: { village: 0.1 },
     mobs: { passive: ["gleamoth"], hostile: ["hollowbit"] },
     sky: 0x7599a8,
@@ -91,8 +88,7 @@ export const BIOMES = {
 };
 
 /* ------------------------------------------------------------------ */
-/* Climate field: bilinear interpolation over a coarse grid so         */
-/* neighbouring columns always agree.                                  */
+/* Climate field                                                       */
 /* ------------------------------------------------------------------ */
 
 const CLIMATE_CELL = 48;
@@ -150,7 +146,6 @@ export function sampleBiome(seed, x, z) {
   return { ...BIOMES[key], climate: c };
 }
 
-/** Weighted 3x3 biome neighbourhood: {key -> weight}. */
 export function biomeWeights(seed, x, z) {
   const weights = new Map();
   for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
@@ -169,7 +164,7 @@ export function blendedBiome(seed, x, z) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Terrain height: blend each biome's height function by weight.       */
+/* Terrain height                                                     */
 /* ------------------------------------------------------------------ */
 
 const HEIGHT_CACHE_MAX = 420000;
@@ -177,18 +172,18 @@ const heightCache = new Map();
 
 function terrainRaw(seed, x, z, biome) {
   const [wx, wz] = warp2(x, z, seed, 1);
-  const cont = fbm2(wx * 0.0042, wz * 0.0042, seed + 1, 5);
+  const cont = fbm2(wx * 0.0038, wz * 0.0038, seed + 1, 5);
   const erosion = fbm2((x - wx) * 0.011, (z + wz) * 0.011, seed + 2, 4);
-  const ridge = ridged2((x + wx) * 0.008, (z - wz) * 0.008, seed + 3, 4);
+  const ridge = ridged2((x + wx) * 0.007, (z - wz) * 0.007, seed + 3, 4);
   const detail = fbm2(x * 0.035, z * 0.035, seed + 4, 3) - 0.5;
   const t = biome.terrain;
   let h = t.base + (cont - 0.45) * t.amp + ridge * t.mountain - erosion * 5 + detail * t.detail;
-  if (biome.key === "swamp") h = Math.min(h, 36 + detail * 2);
-  if (biome.key === "desert") h += Math.sin(x * 0.045 + z * 0.02) * 1.6;
+  if (biome.key === "swamp") h = Math.min(h, 46 + detail * 2);
+  if (biome.key === "desert") h += Math.sin(x * 0.04 + z * 0.02) * 1.8;
   return h;
 }
 
-export function terrainHeight(seed, x, z, worldH = 80, sea = 36) {
+export function terrainHeight(seed, x, z, worldH = 96, sea = 44) {
   const k = x + ":" + z;
   let hit = heightCache.get(k);
   if (hit != null) return hit;
@@ -205,7 +200,7 @@ export function terrainHeight(seed, x, z, worldH = 80, sea = 36) {
     wsum += w;
   }
   let h = sum / wsum;
-  h = Math.max(4, Math.min(worldH - 8, h | 0));
+  h = Math.max(4, Math.min(worldH - 12, h | 0));
   if (heightCache.size > HEIGHT_CACHE_MAX) {
     const it = heightCache.keys();
     for (let i = 0; i < 8000; i++) heightCache.delete(it.next().value);
@@ -217,8 +212,9 @@ export function terrainHeight(seed, x, z, worldH = 80, sea = 36) {
 function surfaceBlock(seed, x, z, h, sea) {
   const b = blendedBiome(seed, x, z);
   if (b.key === "desert") return 9;
-  if (h <= sea + 1) return 9; // beach / sea floor sand
-  if (h <= sea + 2) return Math.abs(hash3(x, 7, z, seed + 90) - 0.5) < 0.2 ? 60 : 9; // mixed beach
+  if (h <= sea + 1) return Math.abs(hash3(x, 7, z, seed + 90) - 0.5) < 0.22 ? 60 : 9; // beach: sand + gravel
+  if (b.key === "mountains" && h > 60) return 25; // snow caps
+  if (b.key === "snow") return 25;
   return b.surface;
 }
 
@@ -226,7 +222,7 @@ function subSurfaceBlock(seed, x, z, h, sea, b) {
   if (b.key === "desert") {
     return hash3(x, 9, z, seed + 91) < 0.6 ? 61 : 9;
   }
-  if (h <= sea + 2) return 9;
+  if (h <= sea + 2) return 9; // sea floor sand
   return b.subsurface;
 }
 
@@ -252,10 +248,10 @@ export function oreBlock(seed, x, y, z, base) {
   const ore = hash3(x, y, z, seed + 200);
   const cx = x >> 1, cy = y >> 1, cz = z >> 1;
   const cell = hash3(cx, cy, cz, seed + 201);
-  if (y < 14 && ore > 0.97 && cell > 0.5) return 7;    // lumenite (deep)
-  if (y < 32 && ore > 0.955) return 23;                // copperseam
-  if (y < 44 && ore > 0.944 && cell > 0.4) return 18;  // cindercoal
-  if (y < 38 && ore > 0.989) return 7;                 // sparse shallow lumenite
+  if (y < 16 && ore > 0.97 && cell > 0.5) return 7;    // lumenite (deep)
+  if (y < 36 && ore > 0.95) return 23;                 // iron
+  if (y < 52 && ore > 0.94 && cell > 0.4) return 18;   // coal
+  if (y < 44 && ore > 0.988) return 7;                 // sparse shallow lumenite
   return base;
 }
 
@@ -281,7 +277,7 @@ export function nearestVillage(seed, x, z, worldH, sea) {
     const b = blendedBiome(seed, c.x, c.z);
     if (!b.structures.village || hash3(c.cellX, 4, c.cellZ, seed + 4400) > b.structures.village) continue;
     const h = terrainHeight(seed, c.x, c.z, worldH, sea);
-    if (h < sea - 1 || h > 56) continue;
+    if (h < sea - 1 || h > 62) continue;
     const d = Math.hypot(x - c.x, z - c.z);
     if (d < bestD) { bestD = d; best = { ...c, y: h, biome: b, radius: 26 }; }
   }
@@ -321,17 +317,14 @@ function applyVillageColumn(seed, v, x, z, worldH, sea, blocks, h) {
     }
     return;
   }
-  // farms: water trench flanked by tilled rootmat
   if (lx > -24 && lx < -15 && lz > 6 && lz < 18 && h + 1 < worldH) blocks[h + 1] = Math.abs(lx + 19) < 1 ? 10 : 22;
-  // well at center
   if (Math.hypot(lx, lz) < 3 && v.y + 1 < worldH) blocks[v.y + 1] = 17;
-  // lantern posts along roads
   if (road && h + 2 < worldH && ((ax === 1 && az % 12 === 0) || (az === 1 && ax % 12 === 0))) blocks[h + 2] = 20;
   if (road && h + 1 < worldH && ((ax === 1 && az % 12 === 0) || (az === 1 && ax % 12 === 0))) blocks[h + 1] = 3;
 }
 
 /* ------------------------------------------------------------------ */
-/* Trees & vegetation                                                 */
+/* Trees & vegetation (MC-style)                                      */
 /* ------------------------------------------------------------------ */
 
 function treeAnchor(seed, x, z) {
@@ -340,11 +333,10 @@ function treeAnchor(seed, x, z) {
 
 function treeType(seed, x, z, biome) {
   const r = treeAnchor(seed, x, z);
-  if (biome.key === "snow") return "pine";
+  if (biome.key === "snow") return "spruce";
   if (biome.key === "desert") return r < 0.5 ? "cactus" : "bush";
   if (biome.key === "swamp") return "swamp";
-  if (biome.key === "forest") return r < 0.72 ? "round" : "tall";
-  return "round";
+  return "oak";
 }
 
 function applyTreeColumn(seed, x, z, worldH, sea, blocks, h) {
@@ -356,6 +348,7 @@ function applyTreeColumn(seed, x, z, worldH, sea, blocks, h) {
       const ah = terrainHeight(seed, ax, az, worldH, sea);
       if (ah <= sea + 1) continue;
       const ttype = treeType(seed, ax, az, ab);
+
       if (ttype === "cactus") {
         const hgt = 2 + ((chance * 7) | 0) % 3;
         if (x === ax && z === az) {
@@ -363,16 +356,18 @@ function applyTreeColumn(seed, x, z, worldH, sea, blocks, h) {
         }
       } else if (ttype === "bush") {
         if (x === ax && z === az && h + 1 < worldH && blocks[h + 1] === 0) blocks[h + 1] = 63;
-      } else if (ttype === "pine") {
+      } else if (ttype === "spruce") {
         const th = 5 + ((chance * 13) | 0) % 4;
         const top = ah + th;
         if (x === ax && z === az) {
           for (let y = ah + 1; y <= Math.min(worldH - 1, top); y++) blocks[y] = 67;
         }
-        for (let y = Math.max(1, top - 2); y <= Math.min(worldH - 1, top + 1); y++) {
+        // cone layers: radius grows downwards
+        for (let y = Math.max(1, top - 3); y <= Math.min(worldH - 1, top + 1); y++) {
           const dy = y - top;
+          const rad = Math.max(1, 1 + Math.floor((top - y) / 2));
           const md = Math.abs(x - ax) + Math.abs(z - az) + Math.abs(dy);
-          if (md <= 3 && (dy > -2 || md <= 2) && blocks[y] === 0) blocks[y] = 68;
+          if (md <= rad && blocks[y] === 0) blocks[y] = 68;
         }
       } else if (ttype === "swamp") {
         const th = 4 + ((chance * 9) | 0) % 3;
@@ -386,16 +381,23 @@ function applyTreeColumn(seed, x, z, worldH, sea, blocks, h) {
           if (dy >= -1 && dy <= 1 && md <= 3 && blocks[y] === 0) blocks[y] = 4;
         }
       } else {
+        // oak: 4-6 trunk, classic round canopy
         const th = 4 + ((chance * 19) | 0) % 3;
         const top = ah + th;
         if (x === ax && z === az) {
-          const trunkH = ttype === "tall" ? th + 1 : th;
-          for (let y = ah + 1; y <= Math.min(worldH - 1, ah + trunkH); y++) blocks[y] = 3;
+          for (let y = ah + 1; y <= Math.min(worldH - 1, top); y++) blocks[y] = 3;
         }
         for (let y = Math.max(1, top - 2); y <= Math.min(worldH - 1, top + 2); y++) {
           const dy = y - top;
-          const md = Math.abs(x - ax) + Math.abs(z - az) + Math.abs(dy);
-          if (md <= 4 && blocks[y] === 0) blocks[y] = 4;
+          const dx = x - ax, dz = z - az;
+          const ad = Math.abs(dx), bd = Math.abs(dz);
+          let inLeaf = false;
+          if (dy === 2) inLeaf = ad + bd <= 1;                       // cap diamond
+          else if (dy === 1) inLeaf = ad <= 2 && bd <= 2 && !(ad === 2 && bd === 2); // ring
+          else if (dy === 0) inLeaf = ad <= 2 && bd <= 2;            // full 5x5
+          else if (dy === -1) inLeaf = ad <= 2 && bd <= 2;
+          else if (dy === -2) inLeaf = ad <= 1 && bd <= 1;           // base 3x3
+          if (inLeaf && blocks[y] === 0 && !(x === ax && z === az && y <= top)) blocks[y] = 4;
         }
       }
     }
@@ -403,13 +405,13 @@ function applyTreeColumn(seed, x, z, worldH, sea, blocks, h) {
 }
 
 function vegetationBlock(seed, x, y, z, h, sea, biome) {
-  if (y !== h + 1 || h <= sea + 1 || h + 1 >= 80) return 0;
+  if (y !== h + 1 || h <= sea + 1 || h + 1 >= 96) return 0;
   const r = hash3(x, 33, z, seed + 345);
   if (r > 1 - biome.flowerDensity) {
     if (biome.key === "desert") return 63;
     if (biome.key === "snow") return 27;
     if (biome.key === "swamp") return 65;
-    return 28;
+    return r < 0.6 ? 28 : 65; // poppy or dandelion
   }
   if (r > 1 - biome.vegetation * 0.1) {
     if (biome.key === "desert") return 63;
@@ -435,7 +437,7 @@ function boulderBlock(seed, x, y, z, worldH, sea) {
 }
 
 /* ------------------------------------------------------------------ */
-/* Buried "signal ruin": a small stone chamber with a Signal Core.    */
+/* Buried "signal ruin" chamber                                       */
 /* ------------------------------------------------------------------ */
 
 function ruinRoofY(seed, x, z) {
@@ -470,7 +472,7 @@ function ruinBlockAt(seed, x, y, z, roofY) {
 /* Full column                                                        */
 /* ------------------------------------------------------------------ */
 
-export function column(seed, x, z, worldH = 80, sea = 36) {
+export function column(seed, x, z, worldH = 96, sea = 44) {
   const biome = blendedBiome(seed, x, z);
   const h = terrainHeight(seed, x, z, worldH, sea);
   const blocks = new Uint8Array(worldH);
@@ -494,7 +496,7 @@ export function column(seed, x, z, worldH = 80, sea = 36) {
       } else if (y >= h - deep) {
         id = subSurfaceBlock(seed, x, z, h, sea, biome);
       } else {
-        id = y < 22 ? 5 : (hash3(x, y, z, seed) > 0.84 ? 6 : biome.stone);
+        id = y < 26 ? 5 : (hash3(x, y, z, seed) > 0.84 ? 6 : biome.stone);
         if (id === 5 || id === 8) id = oreBlock(seed, x, y, z, id);
         if (id === 1 && hash3(x, y, z, seed + 4) > 0.93) id = 22;
       }
@@ -506,7 +508,6 @@ export function column(seed, x, z, worldH = 80, sea = 36) {
   const v = nearestVillage(seed, x, z, worldH, sea);
   if (v) applyVillageColumn(seed, v, x, z, worldH, sea, blocks, h);
   else {
-    // buried signal ruins (only where no village)
     const roof = ruinRoofY(seed, x, z);
     if (roof >= 0) {
       for (let y = Math.max(3, roof - 2); y <= roof; y++) {
@@ -522,7 +523,7 @@ export function column(seed, x, z, worldH = 80, sea = 36) {
     if (vb) blocks[h + 1] = vb;
   }
 
-  // trees (cross-chunk deterministic)
+  // trees
   if (h > sea) applyTreeColumn(seed, x, z, worldH, sea, blocks, h);
 
   // boulders

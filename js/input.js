@@ -58,7 +58,7 @@ export class Input {
       if (e.code === "KeyQ") this.attackTap = true;
       if (e.code.startsWith("Digit")) {
         const n = Number(e.code.slice(5));
-        if (n >= 1 && n <= 8) this.hotbarTap = n - 1;
+        if (n >= 1 && n <= 9) this.hotbarTap = n - 1;
       }
     });
     window.addEventListener("keyup", (e) => {
@@ -81,7 +81,7 @@ export class Input {
     canvas.addEventListener("contextmenu", (e) => e.preventDefault());
     window.addEventListener("wheel", (e) => {
       if (!this.paused) {
-        this.hotbarTap = (this.hotbarTap + (e.deltaY > 0 ? 1 : -1) + 8) % 8;
+        this.hotbarTap = (this.hotbarTap + (e.deltaY > 0 ? 1 : -1) + 9) % 9;
       }
     }, { passive: true });
     canvas.addEventListener("mousemove", (e) => {

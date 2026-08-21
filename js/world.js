@@ -4,8 +4,8 @@ import { CHUNK_STATE, worldToChunk, chunkToWorld, terrainHeight, column, village
 import { atlasUVs, ATLAS_SIZE } from "./textures.js";
 
 export const CS = 16;
-export const WORLD_H = 80;
-export const SEA = 36;
+export const WORLD_H = 96;
+export const SEA = 44;
 
 const FACES = [
   { d: [1, 0, 0], n: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },  // +X
@@ -70,10 +70,10 @@ export class World {
       map: atlasTex,
       vertexColors: true,
       transparent: true,
-      opacity: 0.94,
+      opacity: 0.82,
       depthWrite: false,
       side: THREE.DoubleSide,
-      alphaTest: 0.06,
+      alphaTest: 0.05,
       toneMapped: true,
     });
 
@@ -395,9 +395,9 @@ export class World {
       const s1 = opaqueAt(bx + u[0] * su, by + u[1] * su, bz + u[2] * su);
       const s2 = opaqueAt(bx + v[0] * sv, by + v[1] * sv, bz + v[2] * sv);
       const c3 = opaqueAt(bx + u[0] * su + v[0] * sv, by + u[1] * su + v[1] * sv, bz + u[2] * su + v[2] * sv);
-      if (s1 && s2) return 0.16;
+      if (s1 && s2) return 0.78;
       const n = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (c3 ? 1 : 0);
-      return Math.max(0.14, 1 - n * 0.32);
+      return Math.max(0.72, 1 - n * 0.16);
     };
 
     for (let y = 0; y < WORLD_H; y++) {
@@ -428,17 +428,17 @@ export class World {
 
             const tile = tileFor(id, f);
             const tu = atlasUVs(tile);
-            const shade = 0.92 - f * 0.05;
+            const shade = 0.96 - f * 0.045;
             const emit = emitOf(id);
             const lv = Math.max(chunk.light[idx(lx, y, lz)] & 15, chunk.light[idx(lx, y, lz)] >> 4);
             const lit = faceLight(wx, y, wz, face, lv) / 15;
-            const eboost = emit > 0 ? 0.32 + emit * 0.45 : 0;
+            const eboost = emit > 0 ? 0.3 + emit * 0.42 : 0;
 
-            // base daylight blend + block glow + shade + AO
-            const base = 0.34 + lit * 0.5;
-            const cr = Math.min(1.15, (base + eboost) * 0.94 + 0.05);
-            const cg = Math.min(1.15, (base + eboost * 0.92) * 0.97 + 0.05);
-            const cb = Math.min(1.15, (base + eboost * 0.84) * 1.0 + 0.05);
+            // bright MC-style daylight blend + block glow + shade + AO
+            const base = 0.5 + lit * 0.5;
+            const cr = Math.min(1.12, (base + eboost) * 0.97);
+            const cg = Math.min(1.12, (base + eboost * 0.94) * 0.99);
+            const cb = Math.min(1.12, (base + eboost * 0.88) * 1.0);
 
             const corners = faceCorners(f);
             const destP = trans ? tpos : pos;

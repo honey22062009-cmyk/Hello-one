@@ -47,6 +47,11 @@ const { World, CS, SEA, WORLD_H } = await import("../js/world.js");
 const { column, terrainHeight, blendedBiome, resetWorldGenCaches } = await import("../js/generation.js");
 const { BLOCKS } = await import("../js/blocks.js");
 
+function hash(n) {
+  n = Math.imul(n ^ 0x9e3779b9, 0x85ebca6b);
+  return ((n ^ (n >>> 13)) >>> 0) / 4294967296;
+}
+
 let failures = 0;
 function check(name, cond, extra = "") {
   if (cond) console.log("  PASS " + name);
@@ -58,7 +63,7 @@ function check(name, cond, extra = "") {
 
 // ---------- atlas ----------
 const atlas = buildAtlas();
-check("atlas builds (256x192)", atlas.width === 256 && atlas.height === 192, `${atlas.width}x${atlas.height}`);
+check("atlas builds (256x64 MC)", atlas.width === 256 && atlas.height === 64, `${atlas.width}x${atlas.height}`);
 
 // ---------- determinism ----------
 resetWorldGenCaches();
@@ -90,7 +95,16 @@ console.log("  info counts:", [...blockCounts.entries()].filter(([, n]) => n > 2
 
 check("grass/sand surface present", [...surfaces].some((s) => s === 2 || s === 9));
 check("stone present", (blockCounts.get(5) || 0) > 2000);
-check("water present", (blockCounts.get(10) || 0) > 0);
+
+// oceans: scan a wider area for water columns (sea level 44)
+let foundWater = false;
+for (let i = 0; i < 400 && !foundWater; i++) {
+  const wx = ((hash(i * 13) * 1600) | 0) - 800;
+  const wz = ((hash(i * 29 + 7) * 1600) | 0) - 800;
+  const h = terrainHeight(seed, wx, wz);
+  if (h < SEA) foundWater = true;
+}
+check("oceans exist (water below sea level)", foundWater);
 check("caves present (air below surface in stone)", (blockCounts.get(0) || 0) > 2000);
 check("some ore veins (coal/copper/lumenite)", ((blockCounts.get(18) || 0) + (blockCounts.get(23) || 0) + (blockCounts.get(7) || 0)) > 10);
 check("trees/plants generated somewhere", ((blockCounts.get(3) || 0) + (blockCounts.get(67) || 0) + (blockCounts.get(4) || 0) + (blockCounts.get(68) || 0)) > 30);

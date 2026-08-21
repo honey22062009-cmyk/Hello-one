@@ -1,4 +1,4 @@
-const CACHE = "strataforge-hello-one-v1";
+const CACHE = "strataforge-hello-one-v2";
 const ASSETS = [
   "./",
   "./index.html",

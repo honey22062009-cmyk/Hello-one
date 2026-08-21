@@ -1,5 +1,8 @@
 import { ITEMS, RECIPES, SMELTS } from "./blocks.js";
 
+export const HOTBAR = 9;
+export const STORAGE = 27;
+
 export function stack(id, n = 1, extra = {}) {
   const def = ITEMS[id];
   const s = { id, n, ...extra };
@@ -12,10 +15,11 @@ export function stack(id, n = 1, extra = {}) {
 
 export class Inventory {
   constructor() {
-    this.size = 32;
+    this.size = HOTBAR + STORAGE; // 36: 0-8 hotbar, 9-35 storage
     this.slots = new Array(this.size).fill(null);
     this.hot = 0;
-    this.kilns = new Map(); // "x,y,z" -> {in, fuel, out, t, need}
+    this.armor = [null, null, null, null]; // helmet, chest, legs, boots (visual for now)
+    this.kilns = new Map();
   }
 
   selected() {
@@ -153,14 +157,25 @@ export class Inventory {
     return {
       slots: this.slots,
       hot: this.hot,
+      armor: this.armor,
       kilns: [...this.kilns.entries()],
     };
   }
 
   load(data) {
     if (!data) return;
-    this.slots = data.slots || this.slots;
+    // v2 saves have 32 slots; upgrade to 36 (hotbar 0-8)
+    let slots = data.slots || this.slots;
+    if (slots.length !== this.size) {
+      const nslots = new Array(this.size).fill(null);
+      for (let i = 0; i < Math.min(slots.length, this.size); i++) nslots[i] = slots[i];
+      // shift old hotbar(0-7) into new hotbar(0-7), storage 8-31 -> 9-32
+      for (let i = 8; i < slots.length; i++) nslots[i + 1] = slots[i];
+      slots = nslots;
+    }
+    this.slots = slots;
     this.hot = data.hot || 0;
+    this.armor = data.armor || [null, null, null, null];
     this.kilns = new Map(data.kilns || []);
   }
 }

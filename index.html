@@ -7,7 +7,7 @@
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#0c1214" />
-  <meta name="description" content="Strataforge — an open voxel sandbox. Explore, mine, build, automate, survive." />
+  <meta name="description" content="Strataforge — a voxel sandbox inspired by the classic pocket edition look." />
   <title>Strataforge — Hello One</title>
   <link rel="manifest" href="./manifest.json" />
   <link rel="icon" href="./icons/icon-512.png" />
@@ -24,59 +24,87 @@
   <div class="underwater" id="underwater"></div>
 
   <div id="hud">
+    <!-- top-right: chat + pause (paper) -->
     <div class="topbar">
-      <div class="vitals mc-vitals">
-        <div class="icon-row hearts" id="hp-icons"></div>
-        <div class="icon-row armor" id="armor-icons"></div>
-        <div class="icon-row hunger" id="food-icons"></div>
-        <div class="icon-row air" id="air-icons"></div>
-        <div class="xpbar"><i id="stam-i"></i></div>
-        <div class="meta" id="meta">Canopyverd</div>
-      </div>
       <div class="top-actions compact">
         <button class="icon-btn" id="btn-camera">Cam</button>
         <button class="icon-btn" id="btn-journal">Book</button>
         <button class="icon-btn" id="btn-inv">Pack</button>
-        <button class="icon-btn" id="btn-craft">Craft</button>
-        <button class="icon-btn" id="btn-pause">Menu</button>
+        <button class="icon-btn" id="btn-craft">Forge</button>
+        <button class="icon-btn chat" id="btn-chat" title="Chat"></button>
+        <button class="icon-btn paper" id="btn-pause" title="Pause"></button>
       </div>
     </div>
+
+    <!-- bottom-left vitals (MC style) -->
+    <div class="vitals mc-vitals">
+      <div class="icon-row hearts" id="hp-icons"></div>
+      <div class="icon-row armor" id="armor-icons"></div>
+      <div class="icon-row hunger" id="food-icons"></div>
+      <div class="icon-row air" id="air-icons"></div>
+    </div>
+
+    <!-- xp bar above hotbar -->
+    <div class="xpbar"><i id="stam-i"></i></div>
 
     <div class="toast" id="toast"></div>
     <div class="minebar" id="minebar"><i></i></div>
 
     <div id="stick" class="hit"><div id="knob"></div></div>
     <div class="actions pe-actions">
-      <button class="ui-btn attack" id="btn-attack">Hit</button>
-      <button class="ui-btn break" id="btn-mine">Break</button>
-      <button class="ui-btn place" id="btn-place">Place</button>
-      <button class="ui-btn jump" id="btn-jump">Jump</button>
+      <button class="ui-btn attack" id="btn-attack">⚔</button>
+      <button class="ui-btn break" id="btn-mine">⛏</button>
+      <button class="ui-btn place" id="btn-place">🧱</button>
       <button class="ui-btn sneak" id="btn-sneak">Sneak</button>
       <button class="ui-btn sprint" id="btn-sprint">Sprint</button>
+      <button class="ui-btn jump" id="btn-jump">▲</button>
     </div>
     <div class="hotbar hit" id="hotbar"></div>
+    <div class="meta" id="meta">Canopyverd · Day</div>
   </div>
 
+  <!-- ============ INVENTORY (MC style) ============ -->
   <div class="overlay" id="inv-panel">
-    <div class="panel">
-      <h2>Field Pack</h2>
-      <p class="hint">Tap two slots to swap. First eight sit on the hotbar. Eat gleamfruit from the selected stack with Set when looking at empty air or a block.</p>
-      <div class="grid" id="inv-grid"></div>
-      <div class="row"><button class="ui-btn" onclick="window.STRATA.closePanels()">Close</button></div>
-    </div>
-  </div>
-
-  <div class="overlay" id="craft-panel">
-    <div class="panel">
-      <h2>Field Forge</h2>
-      <div class="tabs">
-        <button class="ui-btn tab on" data-tab="tools">Edges</button>
-        <button class="ui-btn tab" data-tab="build">Structure</button>
-        <button class="ui-btn tab" data-tab="fare">Fare</button>
+    <div class="mc-window">
+      <div class="mc-tabs">
+        <button class="inv-tab on" data-tab="surv">Inventory</button>
+        <button class="inv-tab" data-tab="forge">Crafting</button>
       </div>
-      <div id="recipes"></div>
-      <div class="row"><button class="ui-btn" onclick="window.STRATA.closePanels()">Close</button></div>
+
+      <div id="inv-surv">
+        <div class="mc-body">
+          <div class="mc-storage">
+            <div class="grid" id="inv-grid"></div>
+          </div>
+          <div class="mc-mid">
+            <div class="armor-col" id="armor-col"></div>
+            <div class="char-box" id="char-box"></div>
+            <div class="craft-box">
+              <div class="craft-grid" id="craft-grid"></div>
+              <div class="craft-arrow">➜</div>
+              <div class="craft-result" id="craft-result"></div>
+            </div>
+          </div>
+        </div>
+        <div class="mc-hotbar" id="inv-hotbar"></div>
+        <div class="mc-row">
+          <button class="mc-btn" onclick="window.STRATA.closePanels()">Done</button>
+        </div>
+      </div>
+
+      <div id="inv-forge" style="display:none">
+        <div class="tabs">
+          <button class="ui-btn tab on" data-tab="tools">Tools</button>
+          <button class="ui-btn tab" data-tab="build">Blocks</button>
+          <button class="ui-btn tab" data-tab="fare">Food</button>
+        </div>
+        <div id="forge-body"></div>
+        <div class="mc-row">
+          <button class="mc-btn" onclick="window.STRATA.closePanels()">Done</button>
+        </div>
+      </div>
     </div>
+    <div class="cursor-item" id="cursor-item"></div>
   </div>
 
   <div class="overlay" id="journal-panel">
@@ -97,7 +125,7 @@
 
   <div class="overlay" id="pause-panel">
     <div class="panel">
-      <h2>Halt</h2>
+      <h2>Pause</h2>
       <p class="hint">Single-player, offline-capable. No pay walls. Worlds live in this device's browser storage.</p>
       <div class="row">
         <label class="opt">View distance <input id="rng-view" type="range" min="3" max="8" step="1" /> <span id="view-val">5</span></label>
@@ -107,11 +135,11 @@
       <p class="hint" id="save-note">Autosave every 45s.</p>
       <div class="row">
         <button class="ui-btn" id="btn-resume">Resume</button>
-        <button class="ui-btn" id="btn-save">Press save</button>
+        <button class="ui-btn" id="btn-save">Save</button>
         <button class="ui-btn" id="btn-title">Title</button>
         <button class="ui-btn" id="btn-wipe">Erase world</button>
       </div>
-      <p class="hint">WASD / left stick to move, drag or mouse to look, Space jumps, Shift sneaks, Ctrl sprints, wheel or 1-8 hotbar, F toggles flight, E opens inventory, C crafting. If frames dip, lower view distance or graphics.</p>
+      <p class="hint">WASD / left stick to move, drag or mouse to look, Space jumps, Shift sneaks, Ctrl sprints, wheel or 1-9 hotbar, F toggles flight, E/C opens inventory.</p>
     </div>
   </div>
 
@@ -130,13 +158,13 @@
         <img src="./assets/logo.png" alt="Strataforge" />
         <img class="pack-badge" src="./assets/ui/strataforge_8x_badge.png" alt="Original 8X-style visual badge" />
       </div>
-      <p class="pitch">Explore a living voxel world, harvest strange materials, build expressive bases, automate production, and survive shifting biomes and underground ecosystems.</p>
-      <p class="hint">Touch: left pad walks, drag to look, Jump climbs, Break mines, Place uses/places, Hit attacks, Sneak holds edges, Sprint toggles speed, Cam switches views. Desktop: WASD + mouse, Space jump, Shift sneak, Ctrl sprint, F fly, E pack, C forge, wheel hotbar. Dig through named layers, awaken Signal Cores, feed the Forgekiln.</p>
+      <p class="pitch">A voxel sandbox in the spirit of the classic pocket editions — explore, mine, build, and survive a procedural world.</p>
+      <p class="hint">Touch: left pad walks, drag to look, Jump climbs, Break mines, Place uses, Hit attacks, Sneak holds edges, Sprint runs. Desktop: WASD + mouse, Space jump, Shift sneak, Ctrl sprint, F fly, E/C inventory, wheel hotbar.</p>
       <div class="row">
         <input id="seed-input" type="text" placeholder="optional world seed" maxlength="32" />
       </div>
       <div class="row">
-        <button class="ui-btn big" id="btn-new">New strata</button>
+        <button class="ui-btn big" id="btn-new">New world</button>
         <button class="ui-btn big" id="btn-continue">Continue</button>
         <button class="ui-btn" id="btn-credits">Credits</button>
       </div>

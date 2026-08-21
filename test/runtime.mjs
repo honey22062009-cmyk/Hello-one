@@ -48,17 +48,25 @@ function canvasEl() {
       putImageData() {},
       drawImage() {},
       fillRect() {},
+      strokeRect() {},
       arc() {},
       beginPath() {},
       fill() {},
+      stroke() {},
+      closePath() {},
       save() {},
       restore() {},
       translate() {},
       rotate() {},
+      scale() {},
       clearRect() {},
       createRadialGradient() { return { addColorStop() {} }; },
+      createLinearGradient() { return { addColorStop() {} }; },
       imageSmoothingEnabled: false,
       globalAlpha: 1,
+      fillStyle: "",
+      strokeStyle: "",
+      lineWidth: 1,
     }),
     toDataURL: () => "data:image/png;base64,AA==",
     addEventListener() {},
@@ -215,6 +223,32 @@ check("craft panel renders", !!getEl("#recipes"));
 app.closePanels();
 app.togglePanel("journal");
 app.closePanels();
+
+// --- MC inventory interactions ---
+app.togglePanel("inv");
+check("inventory opens", app.openPanel === "inv");
+// put 3 oak logs into storage slot 9 (first storage slot)
+app.inv.slots[9] = { id: 3, n: 3 };
+app.clickSlot(9);
+check("cursor picks up stack", !!app.cursor && app.cursor.id === 3 && app.cursor.n === 3);
+check("slot 9 emptied", app.inv.slots[9] === null);
+app.clickCraftCell(0);
+check("craft cell filled", app.craftGrid[0] && app.craftGrid[0].id === 3 && app.cursor.n === 2);
+const res = app.craftResult();
+check("2x2 craft matches planks", !!res && res.out === 11 && res.n === 4, JSON.stringify(res));
+// empty the cursor into a slot (MC won't take result while holding items)
+app.clickSlot(11);
+check("remaining cursor stored", app.inv.slots[11] && app.inv.slots[11].id === 3 && app.cursor === null);
+app.takeCraftResult();
+check("result taken into cursor", !!app.cursor && app.cursor.id === 11 && app.cursor.n === 4);
+check("craft grid cleared", app.craftGrid.every((s) => s === null));
+app.clickSlot(10);
+check("cursor placed into empty slot", app.inv.slots[10] && app.inv.slots[10].id === 11 && app.cursor === null);
+app.clickArmor(0);
+app.clickArmor(0);
+check("armor slot cycles", app.inv.armor[0] === null && app.cursor === null);
+app.closePanels();
+check("panel closes", app.openPanel === null);
 
 // save round-trip
 app.trySave();
