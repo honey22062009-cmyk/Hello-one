@@ -4,8 +4,8 @@ import { CHUNK_STATE, worldToChunk, chunkToWorld, terrainHeight, column, village
 import { atlasUVs, ATLAS_SIZE } from "./textures.js";
 
 export const CS = 16;
-export const WORLD_H = 80;
-export const SEA = 36;
+export const WORLD_H = 96;
+export const SEA = 44;
 
 const FACES = [
   { d: [1, 0, 0], n: [1, 0, 0], u: [0, 1, 0], v: [0, 0, 1] },  // +X
@@ -39,6 +39,12 @@ export class Chunk {
   }
 }
 
+function hash3(x, y, z) {
+  let h = Math.imul(x | 0, 374761393) + Math.imul(y | 0, 668265263) + Math.imul(z | 0, 1274126177) + 9871;
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296;
+}
+
 export class World {
   constructor(scene, atlasTex, seed) {
     this.scene = scene;
@@ -48,8 +54,9 @@ export class World {
     this.queue = [];
     this.fluidQueue = [];
     this.spawnQueue = [];
-    this.viewDist = 4;
-    this.maxBuildPerFrame = 1;
+    this.viewDist = 5;
+    this.maxBuildPerFrame = 2;
+    this.buildBudgetMs = 9;
     this.group = new THREE.Group();
     scene.add(this.group);
 
@@ -57,20 +64,22 @@ export class World {
       map: atlasTex,
       vertexColors: true,
       side: THREE.FrontSide,
+      toneMapped: true,
     });
     this.tmat = new THREE.MeshLambertMaterial({
       map: atlasTex,
       vertexColors: true,
       transparent: true,
-      opacity: 1.0,
-      depthWrite: true,
+      opacity: 0.82,
+      depthWrite: false,
       side: THREE.DoubleSide,
-      alphaTest: 0.08,
+      alphaTest: 0.05,
+      toneMapped: true,
     });
 
     this._highlight = new THREE.LineSegments(
-      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01)),
-      new THREE.LineBasicMaterial({ color: 0xe8c56b, transparent: true, opacity: 0.85 })
+      new THREE.EdgesGeometry(new THREE.BoxGeometry(1.005, 1.005, 1.005)),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
     );
     this._highlight.visible = false;
     scene.add(this._highlight);
@@ -107,6 +116,7 @@ export class World {
     return c.voxels[idx(lx, y, lz)];
   }
 
+  /** Combined light level 0..15 at a world position (cross-chunk safe). */
   getLight(x, y, z) {
     if (y < 0 || y >= WORLD_H) return 15;
     const { cx, cz, lx, lz } = this.worldToLocal(x, z);
@@ -122,6 +132,7 @@ export class World {
     const c = this.getChunk(cx, cz, true);
     if (!c.generated) this.generateChunk(c);
     const old = c.voxels[idx(lx, y, lz)];
+    if (old === id) return false;
     c.voxels[idx(lx, y, lz)] = id;
     c.dirty = true;
     c.modified = true;
@@ -198,11 +209,19 @@ export class World {
     }
   }
 
+  /**
+   * Sky light is computed top-down per column; block light uses a
+   * world-coordinate BFS so torch glow crosses chunk borders seamlessly.
+   */
   computeLighting(chunk) {
     chunk.light.fill(0);
     const q = [];
-    for (let lx = 0; lx < CS; lx++) {
-      for (let lz = 0; lz < CS; lz++) {
+    const lx0 = chunk.cx * CS;
+    const lz0 = chunk.cz * CS;
+
+    // --- sky light (high nibble) ---
+    for (let lz = 0; lz < CS; lz++) {
+      for (let lx = 0; lx < CS; lx++) {
         let sky = 15;
         for (let y = WORLD_H - 1; y >= 0; y--) {
           const id = chunk.voxels[idx(lx, y, lz)];
@@ -210,27 +229,76 @@ export class World {
           else if (sky > 0 && isFluid(id)) sky = Math.max(0, sky - 1);
           const i = idx(lx, y, lz);
           chunk.light[i] = (sky << 4) | (chunk.light[i] & 15);
-          const e = Math.min(15, Math.round(emitOf(id) * 15));
+        }
+      }
+    }
+
+    // --- block light (low nibble), world-coordinate BFS ---
+    for (let lz = 0; lz < CS; lz++) {
+      for (let ly = 0; ly < WORLD_H; ly++) {
+        for (let lx = 0; lx < CS; lx++) {
+          const e = Math.min(15, Math.round(emitOf(chunk.voxels[idx(lx, ly, lz)]) * 15));
           if (e > 0) {
+            const i = idx(lx, ly, lz);
             chunk.light[i] = (chunk.light[i] & 0xf0) | e;
-            q.push([lx, y, lz, e]);
+            q.push([lx0 + lx, ly, lz0 + lz, e]);
           }
         }
       }
     }
+
+    // seed from neighbouring chunks' block light near the border
+    const neighbors = [
+      [1, 0], [-1, 0], [0, 1], [0, -1],
+    ];
+    for (const [dx, dz] of neighbors) {
+      const n = this.getChunk(chunk.cx + dx, chunk.cz + dz);
+      if (!n || !n.generated) continue;
+      const nx0 = n.cx * CS, nz0 = n.cz * CS;
+      const bx = dx === 1 ? 0 : dx === -1 ? CS - 1 : -1; // border line in neighbor
+      const bz = dz === 1 ? 0 : dz === -1 ? CS - 1 : -1;
+      const minX = bx >= 0 ? bx : 0, maxX = bx >= 0 ? bx : CS - 1;
+      const minZ = bz >= 0 ? bz : 0, maxZ = bz >= 0 ? bz : CS - 1;
+      for (let lz = minZ; lz <= maxZ; lz++) {
+        for (let lx = minX; lx <= maxX; lx++) {
+          for (let ly = 0; ly < WORLD_H; ly++) {
+            const bl = n.light[idx(lx, ly, lz)] & 15;
+            if (bl > 1) q.push([nx0 + lx, ly, nz0 + lz, bl]);
+          }
+        }
+      }
+    }
+
     let head = 0;
-    while (head < q.length && head < 5000) {
-      const [lx, y, lz, lv] = q[head++];
+    const dirs = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
+    while (head < q.length) {
+      const [x, y, z, lv] = q[head++];
       if (lv <= 1) continue;
-      for (const [dx, dy, dz] of [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]]) {
-        const nx = lx + dx, ny = y + dy, nz = lz + dz;
-        if (nx < 0 || nz < 0 || nx >= CS || nz >= CS || ny < 0 || ny >= WORLD_H) continue;
-        const bi = idx(nx, ny, nz);
-        if (isOpaque(chunk.voxels[bi])) continue;
+      for (let d = 0; d < 6; d++) {
+        const nx = x + dirs[d][0];
+        const ny = y + dirs[d][1];
+        const nz = z + dirs[d][2];
+        if (ny < 0 || ny >= WORLD_H) continue;
+        const id = this.getBlock(nx, ny, nz);
+        if (isOpaque(id)) continue;
         const nl = lv - 1;
-        if ((chunk.light[bi] & 15) < nl) {
-          chunk.light[bi] = (chunk.light[bi] & 0xf0) | nl;
-          q.push([nx, ny, nz, nl]);
+        const r = this.worldToLocal(nx, nz);
+        if (r.cx === chunk.cx && r.cz === chunk.cz) {
+          const bi = idx(r.lx, ny, r.lz);
+          if ((chunk.light[bi] & 15) < nl) {
+            chunk.light[bi] = (chunk.light[bi] & 0xf0) | nl;
+            q.push([nx, ny, nz, nl]);
+          }
+        } else {
+          const nc = this.getChunk(r.cx, r.cz);
+          if (nc && nc.generated) {
+            const bi = idx(r.lx, ny, r.lz);
+            if ((nc.light[bi] & 15) < nl) {
+              nc.light[bi] = (nc.light[bi] & 0xf0) | nl;
+              nc.dirty = true;
+              q.push([nx, ny, nz, nl]);
+            }
+          }
         }
       }
     }
@@ -240,23 +308,27 @@ export class World {
     this.fluidQueue.push({ x, y, z, t: 0 });
   }
 
-  tickFluids(dt, budget = 18) {
+  tickFluids(dt, budget = 26) {
     let n = 0;
     while (this.fluidQueue.length && n++ < budget) {
       const f = this.fluidQueue.shift();
       const id = this.getBlock(f.x, f.y, f.z);
       if (!isFluid(id)) continue;
       const dirs = [[0,-1,0], [1,0,0], [-1,0,0], [0,0,1], [0,0,-1]];
+      let settled = true;
       for (const [dx, dy, dz] of dirs) {
         const x = f.x + dx, y = f.y + dy, z = f.z + dz;
         if (y < 1 || y >= WORLD_H) continue;
-        if (this.getBlock(x, y, z) === 0) {
+        const target = this.getBlock(x, y, z);
+        if (target === 0) {
           this.setBlock(x, y, z, id, false);
           this.edits.set(x + "," + y + "," + z, id);
-          if (dy < 0 || Math.random() < 0.35) this.queueFluid(x, y, z);
+          if (dy < 0 || Math.random() < 0.4) this.queueFluid(x, y, z);
+          settled = false;
           break;
         }
       }
+      if (settled && Math.random() < 0.05) this.queueFluid(f.x, f.y, f.z);
     }
   }
 
@@ -286,18 +358,46 @@ export class World {
     const ox = chunk.cx * CS;
     const oz = chunk.cz * CS;
 
-    const aoAt = (x, y, z) => {
-      let s = 0;
-      let n = 0;
-      for (let dy = 0; dy <= 1; dy++) {
-        for (let dz = 0; dz <= 1; dz++) {
-          for (let dx = 0; dx <= 1; dx++) {
-            if (isOpaque(this.neighbor(x + dx - 1, y + dy - 1, z + dz - 1))) s++;
-            n++;
-          }
+    const opaqueAt = (x, y, z) => {
+      if (y < 0 || y >= WORLD_H) return true;
+      return isOpaque(this.neighbor(x, y, z));
+    };
+
+    // smooth-ish light sample averaged over the 4 in-plane corners of a face
+    const faceLight = (wx, wy, wz, face, lv) => {
+      const u = face.u, v = face.v;
+      let sum = 0;
+      let cnt = 0;
+      for (let du = 0; du < 2; du++) {
+        for (let dv = 0; dv < 2; dv++) {
+          const x = wx + u[0] * du + v[0] * dv;
+          const y = wy + u[1] * du + v[1] * dv;
+          const z = wz + u[2] * du + v[2] * dv;
+          if (y < 0 || y >= WORLD_H) { sum += 15; cnt++; continue; }
+          const r = this.worldToLocal(x, z);
+          const c = this.getChunk(r.cx, r.cz);
+          if (c && c.generated) {
+            const li = c.light[idx(r.lx, y, r.lz)];
+            sum += Math.max(li & 15, li >> 4);
+          } else sum += 15;
+          cnt++;
         }
       }
-      return 1 - (s / n) * 0.55;
+      return Math.max(lv, sum / cnt);
+    };
+
+    // classic 3-point ambient occlusion: sample the cells in the face plane
+    const cornerAO = (wx, wy, wz, face, du, dv) => {
+      const u = face.u, v = face.v;
+      const su = du ? 1 : -1;
+      const sv = dv ? 1 : -1;
+      const bx = wx + face.d[0], by = wy + face.d[1], bz = wz + face.d[2];
+      const s1 = opaqueAt(bx + u[0] * su, by + u[1] * su, bz + u[2] * su);
+      const s2 = opaqueAt(bx + v[0] * sv, by + v[1] * sv, bz + v[2] * sv);
+      const c3 = opaqueAt(bx + u[0] * su + v[0] * sv, by + u[1] * su + v[1] * sv, bz + u[2] * su + v[2] * sv);
+      if (s1 && s2) return 0.78;
+      const n = (s1 ? 1 : 0) + (s2 ? 1 : 0) + (c3 ? 1 : 0);
+      return Math.max(0.72, 1 - n * 0.16);
     };
 
     for (let y = 0; y < WORLD_H; y++) {
@@ -310,6 +410,7 @@ export class World {
           const wx = ox + lx;
           const wz = oz + lz;
           const trans = !!def.transparent || !!def.fluid;
+          const tint = 0.93 + hash3(wx, y, wz) * 0.14;
 
           for (let f = 0; f < 6; f++) {
             const face = FACES[f];
@@ -327,16 +428,18 @@ export class World {
 
             const tile = tileFor(id, f);
             const tu = atlasUVs(tile);
-            const shade = 1 - f * 0.015;
+            const shade = 0.96 - f * 0.045;
             const emit = emitOf(id);
-            const ao = trans ? 1 : aoAt(wx + (face.d[0] > 0 ? 1 : 0), y + (face.d[1] > 0 ? 1 : 0), wz + (face.d[2] > 0 ? 1 : 0));
-            const lv = chunk.light[idx(lx, y, lz)];
-            const lit = Math.max(0.18, Math.max(lv & 15, lv >> 4) / 15);
-            const cr = (0.48 + lit * 0.42 + emit * 0.4) * shade * ao;
-            const cg = (0.5 + lit * 0.42 + emit * 0.35) * shade * ao;
-            const cb = (0.5 + lit * 0.38 + emit * 0.3) * shade * ao;
+            const lv = Math.max(chunk.light[idx(lx, y, lz)] & 15, chunk.light[idx(lx, y, lz)] >> 4);
+            const lit = faceLight(wx, y, wz, face, lv) / 15;
+            const eboost = emit > 0 ? 0.3 + emit * 0.42 : 0;
 
-            // quad from origin of voxel, face offset
+            // bright MC-style daylight blend + block glow + shade + AO
+            const base = 0.5 + lit * 0.5;
+            const cr = Math.min(1.12, (base + eboost) * 0.97);
+            const cg = Math.min(1.12, (base + eboost * 0.94) * 0.99);
+            const cb = Math.min(1.12, (base + eboost * 0.88) * 1.0);
+
             const corners = faceCorners(f);
             const destP = trans ? tpos : pos;
             const destN = trans ? tnrm : nrm;
@@ -348,16 +451,16 @@ export class World {
               [tu.u + tu.w, tu.v + tu.h],
               [tu.u, tu.v + tu.h],
             ];
-            // faceCorners are listed clockwise from outside in screen space; reverse
-            // the triangle winding so FrontSide culling shows block faces from the
-            // outside instead of making terrain appear invisible/transparent.
             const order = [0, 2, 1, 0, 3, 2];
             for (const i of order) {
               const c = corners[i];
+              const du = i === 1 || i === 2 ? 1 : 0;
+              const dv = i === 2 || i === 3 ? 1 : 0;
+              const ao = trans ? 1 : cornerAO(wx, y, wz, face, du, dv);
               destP.push(wx + c[0], y + c[1], wz + c[2]);
               destN.push(face.n[0], face.n[1], face.n[2]);
               destU.push(uvs[i][0], 1 - uvs[i][1]);
-              destC.push(cr, cg, cb);
+              destC.push(cr * ao * tint * shade, cg * ao * tint * shade, cb * ao * tint * shade);
             }
           }
         }
@@ -396,7 +499,7 @@ export class World {
     chunk.state = CHUNK_STATE.LOADED;
   }
 
-  stream(px, pz) {
+  stream(px, pz, budgetMs = this.buildBudgetMs) {
     const ccx = Math.floor(px / CS);
     const ccz = Math.floor(pz / CS);
     const d = this.viewDist;
@@ -425,8 +528,9 @@ export class World {
       return da - db;
     });
 
+    const t0 = performance.now();
     let built = 0;
-    while (this.queue.length && built < this.maxBuildPerFrame) {
+    while (this.queue.length && built < this.maxBuildPerFrame && performance.now() - t0 < budgetMs) {
       const c = this.queue.shift();
       if (!c.generated) this.generateChunk(c);
       if (c.dirty) {
@@ -477,6 +581,15 @@ export class World {
     let tMaxZ = tDeltaZ * frac(origin.z, stepZ);
     let face = -1;
     let dist = 0;
+
+    // If the origin cell is solid (e.g. standing inside a leaf), step past it
+    // so the block under your feet isn't "aimed at" at distance 0.
+    const originSolid = y >= 0 && y < WORLD_H && isSolid(this.getBlock(x, y, z));
+    if (originSolid) {
+      if (tMaxX < tMaxY && tMaxX < tMaxZ) { x += stepX; dist = tMaxX; tMaxX += tDeltaX; face = stepX > 0 ? 1 : 0; }
+      else if (tMaxY < tMaxZ) { y += stepY; dist = tMaxY; tMaxY += tDeltaY; face = stepY > 0 ? 3 : 2; }
+      else { z += stepZ; dist = tMaxZ; tMaxZ += tDeltaZ; face = stepZ > 0 ? 5 : 4; }
+    }
 
     for (let i = 0; i < maxDist * 3 + 4; i++) {
       if (y >= 0 && y < WORLD_H) {
